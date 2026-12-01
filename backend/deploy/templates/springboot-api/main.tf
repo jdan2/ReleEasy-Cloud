@@ -64,6 +64,7 @@ module "observability" {
   notification_email = var.notification_email
 
   # Recursos a vigilar (del modulo backend).
+  monitor_backend        = true
   autoscaling_group_name = module.backend.autoscaling_group_name
   alb_arn_suffix         = module.backend.alb_arn_suffix
 }

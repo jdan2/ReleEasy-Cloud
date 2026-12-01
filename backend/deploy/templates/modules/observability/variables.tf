@@ -48,6 +48,15 @@ variable "notification_email" {
 }
 
 # --- Recursos que vigilan las alarmas (del modulo backend) ---
+# Se decide con un booleano y no con autoscaling_group_name/alb_arn_suffix != "": esos
+# valores no se conocen hasta crear el ALB y el ASG, y un count que depende de ellos rompe
+# el plan del primer despliegue ("Invalid count argument"; D-45).
+variable "monitor_backend" {
+  description = "Crear las alarmas del backend (CPU del ASG, 5xx y latencia del ALB). Requiere autoscaling_group_name y alb_arn_suffix."
+  type        = bool
+  default     = false
+}
+
 variable "autoscaling_group_name" {
   description = "Nombre del Auto Scaling Group a vigilar (CPU)."
   type        = string
