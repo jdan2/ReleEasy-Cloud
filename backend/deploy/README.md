@@ -33,26 +33,32 @@ deploy/
 
 ## Pipeline (`pipelines/`)
 
-Los scripts que CodeBuild ejecuta, orquestados por la maquina de estados de la plataforma:
+Los scripts que CodeBuild ejecuta, orquestados por la maquina de estados de la plataforma
+(D-33, D-34, D-37 y D-44):
 
-- **`buildspec-build.yml`:** clona el
-  repositorio en el commit indicado (token de la GitHub App), construye el front y/o el
-  backend segun `templateId` y publica la imagen en el ECR del cliente (asumiendo
-  `ReleEasyDeployRole` solo en un subshell). Si hay front,
-  comprime el dist y lo sube a `s3://<STATE_BUCKET>/artifacts/<tenantId>/<appId>/<releaseId>/dist.tgz`
-  (variable `DIST_ARTIFACT_KEY`, que calcula la maquina de estados).
-- **`buildspec-deploy.yml`:** clona las plantillas del repo publico de ReleEasy
-  (`RELEASEY_REPO_URL`, `RELEASEY_REPO_BRANCH`; variables de plataforma `releasy_repo_url` y
-  `releasy_repo_branch`), descarga el dist de `DIST_ARTIFACT_KEY`, `terraform init` con estado
-  por app (`tenants/<tenantId>/<appId>/terraform.tfstate`), `apply` de la plantilla, subida del
-  front a S3, invalidacion de CloudFront y escritura del estado del release en DynamoDB
-  (tambien `FAILED` si algo falla).
-- **Credenciales (D-37):** el entorno del build es siempre el de la plataforma (backend S3,
-  artefactos, DynamoDB). Terraform asume `ReleEasyDeployRole` en los providers `aws`
-  (`assume_role` con `TF_VAR_tenant_role_arn` y `TF_VAR_external_id`), y `s3 sync`,
-  CloudFront y ECR lo asumen en un subshell. Funciona con cuentas distintas o la misma.
-- **`state-machine.asl.json`:** copia canonica de la definicion que `platform/stepfunctions.tf`
-  genera; `build -> deploy -> estado final`, con `Catch` hacia `Failed`.
+- **`state-machine.asl.json`** (unica copia; `platform/stepfunctions.tf` la carga con
+  `templatefile`): `MarkRunning` (release a `RUNNING`) → `HasSourceCode` (sin repositorio se
+  salta el build) → `Build` → `Deploy` → `SaveAppUrl` (URL real en la app) → `MarkSucceeded`.
+  Cualquier fallo pasa por `MarkFailed`, que escribe `FAILED` con un mensaje que dice que fase
+  fallo; solo si el release sigue en `PENDING` o `RUNNING`, asi que no hay releases huerfanos.
+  **El estado del release solo lo escribe la maquina de estados**; CodeBuild no toca DynamoDB.
+- **`buildspec-build.yml`:** valida la entrada, clona el repositorio en el commit indicado
+  (token de GitHub de solo lectura, limitado al repo y valido una hora, en una cabecera que no
+  se guarda en `.git/config`), compila **dentro de contenedores Docker sin las credenciales de
+  la plataforma** (`node:22` y `maven:3.9-eclipse-temurin-21` de la galeria publica de ECR) y
+  construye la imagen. Si hay front, quita los enlaces simbolicos del dist, lo sube a
+  `s3://<STATE_BUCKET>/artifacts/<tenant>/<app>/<release>/dist.tgz` y exporta su huella
+  (`DIST_SHA256`). Si hay backend, crea el repositorio ECR del cliente si no existe y sube la
+  imagen `releasy-<tenant>-<app>:<commit>` (con las credenciales del cliente en un subshell).
+- **`buildspec-deploy.yml`:** instala Terraform comprobando su SHA-256, clona las plantillas
+  (`RELEASEY_REPO_URL` y `RELEASEY_REPO_BRANCH`), descarga el dist y **comprueba que su huella
+  es la que exporto el build**, `terraform init` con estado por app y **bloqueo nativo de S3**
+  (`use_lockfile=true`), `apply`, `s3 sync --no-follow-symlinks` del front e invalidacion de
+  CloudFront. Exporta `APP_URL`, que la maquina de estados guarda en el release y en la app.
+- **Credenciales (D-37, D-44):** cada proyecto tiene su rol. El de build solo puede subir a
+  `artifacts/` y asumir `ReleEasyDeployRole` con el External ID; el de deploy lee y escribe
+  los estados (`tenants/*`) y lee `artifacts/*`. Terraform asume el rol del cliente en los
+  providers `aws`; `s3 sync`, CloudFront y ECR lo asumen en un subshell.
 
 Estos scripts se ejecutan dentro de CodeBuild en AWS; no hay un comando local de
 validacion mas alla de comprobar que el YAML/JSON son correctos. El flujo completo solo
@@ -66,11 +72,14 @@ vez** (no en cada release):
 - **`storage.tf`:** bucket S3 del estado de Terraform (versionado, cifrado, privado) y las
   cuatro tablas DynamoDB (`releasy-users`, `releasy-tenants`, `releasy-apps`,
   `releasy-releases`), con las mismas claves e índices que usa el backend en modo real.
-- **`iam.tf`:** rol de CodeBuild (que **asume `ReleEasyDeployRole`** en la cuenta del
-  cliente) y rol de Step Functions.
+- **`iam.tf`:** un rol por proyecto de CodeBuild (`releasy-codebuild-build` y
+  `releasy-codebuild-deploy`; los dos **asumen `ReleEasyDeployRole`** en la cuenta del
+  cliente) y el rol de Step Functions, que tambien escribe el estado de los releases.
 - **`codebuild.tf`:** proyectos `releasy-build` y `releasy-deploy`.
-- **`stepfunctions.tf`:** máquina de estados `build → deploy → estado final`; su ARN es el
-  `RELEASY_STATE_MACHINE_ARN` del backend en modo real.
+- **`stepfunctions.tf`:** máquina de estados (definida en `pipelines/state-machine.asl.json`);
+  su ARN es el `RELEASY_STATE_MACHINE_ARN` del backend en modo real.
+- El bucket de estado solo admite HTTPS y caduca los `artifacts/` (14 días por defecto) y las
+  versiones antiguas de los estados (90 días).
 
 ```powershell
 cd platform
@@ -91,8 +100,8 @@ formulario del portal es una variable de Terraform.
 
 Front estático: bucket S3 **privado** (versionado y cifrado) servido por CloudFront con
 **Origin Access Control** (el bucket nunca es público). Incluye el enrutado SPA (403/404
-devuelven `index.html`) y, como opciones del catálogo: WAF (`enable_waf`), alarmas de
-errores + SNS por email (`enable_alarms`, `notification_email`), RUM (`enable_rum`) y
+devuelven `index.html`) y, como opciones del catálogo: WAF (`waf`), alarmas de
+errores + SNS por email (`front_alarms`, `notification_email`), RUM (`front_rum`) y
 dominio propio con ACM (`custom_domain`, `domain_name`, `acm_certificate_arn`). El módulo
 admite además `api_origin_domain` para enrutar `/api/*` al backend; en `angular-static`
 queda vacío (lo usará la plantilla combinada).
@@ -113,6 +122,44 @@ El `backend "s3"` queda vacío a propósito: el pipeline inyecta la clave de est
 `-backend-config` (`tenants/<tenantId>/<appId>/terraform.tfstate`). Por eso en local se
 valida con `-backend=false`.
 
+### Opciones del catálogo → variables de Terraform (D-41)
+
+Cada clave del catálogo (`frontend/src/app/core/templates/template-catalog.ts`) es el
+nombre de una variable de la plantilla. La máquina de estados pasa las opciones del
+release al deploy en `OPTIONS_JSON`, y `buildspec-deploy.yml` las escribe en
+`releasy.auto.tfvars.json`. Se quedan fuera las variables que la plantilla no declara y
+las reservadas (`region`, `tenant_role_arn`, `external_id`, `app_name`, `tenant_slug`,
+`tags`, `container_image`). **Al añadir una opción al catálogo hay que declarar la
+variable con el mismo nombre** en las plantillas que la usan.
+
+### `modules/database`: base de datos opcional (D-42)
+
+RDS for PostgreSQL 16 en las subredes privadas, al que solo llegan las instancias del
+backend. Se activa con la opción `database` de `springboot-api` y `angular-springboot`.
+Las demás opciones son `db_instance_class`, `db_storage_gb`, `db_multi_az` y
+`db_backup_retention_days`.
+
+- Cifrada, con TLS obligatorio (`rds.force_ssl`), copias automáticas, logs de
+  PostgreSQL (consultas de más de 1 s) en CloudWatch y alarmas de CPU, espacio y
+  conexiones si `backend_alarms` está activo.
+- Credenciales en Secrets Manager (`releasy-<cliente>-<app>-db`). Al arrancar, cada
+  instancia las lee y las pasa al contenedor como `SPRING_DATASOURCE_URL`,
+  `SPRING_DATASOURCE_USERNAME` y `SPRING_DATASOURCE_PASSWORD`. El esquema lo crea la
+  app (Flyway o Liquibase).
+- Al destruir la app se guarda el snapshot `releasy-<cliente>-<app>-db-final`. Para
+  volver a crear una app con el mismo nombre, hay que borrar antes ese snapshot.
+- **Requiere la versión actual de `bootstrap/releasy-deploy-role.yaml`**: el cliente
+  que conectó su cuenta antes de la D-42 debe actualizar su stack de CloudFormation.
+
+### Plantilla `postgresql`: base de datos independiente (D-43)
+
+Solo crea la red (sin NAT) y el módulo `database` en las subredes **públicas**, con
+`publicly_accessible = true` y el puerto 5432 abierto únicamente a `db_allowed_cidr`. No
+tiene repositorio: la máquina de estados se salta el build (`HasSourceCode`) y el deploy
+solo ejecuta `terraform apply`. La salida `url` es la cadena de conexión sin contraseña;
+la contraseña se consulta en Secrets Manager de la cuenta del cliente
+(`releasy-<cliente>-<app>-db`).
+
 ### `modules/network`, `modules/backend`, `modules/observability` y plantilla `springboot-api`
 
 API Java en **EC2 con Auto Scaling detrás de un ALB** (D-23, D-30), sin orquestador de
@@ -120,12 +167,20 @@ contenedores: cada instancia ejecuta un contenedor (`docker run` en el user-data
 
 - **`network`:** VPC con subredes públicas (ALB) y privadas (instancias) en dos zonas,
   Internet Gateway y NAT (único por defecto para contener coste).
-- **`backend`:** ECR, rol de instancia, Auto Scaling Group con **instance refresh**
-  (rolling + rollback automático) y autoescalado por CPU, ALB con health check en
-  `/actuator/health`, y **API Gateway (HTTP API) opcional** con VPC Link y throttling
-  cuando `api_exposure = api_gateway` (el ALB pasa entonces a interno). Opciones:
-  `instance_type`, `min_instances`, `max_instances`, `cpu_target`, `detailed_monitoring`,
-  `enable_xray`, `env_vars`.
+- **`backend`:** ECR (con política de ciclo de vida), rol de instancia, Auto Scaling Group con
+  **instance refresh** (rolling + rollback automático; el ASG apunta a la versión concreta del
+  launch template para que cada imagen nueva lo dispare) y autoescalado por CPU, y ALB con
+  health check en `/actuator/health`. Instancias con IMDSv2 obligatorio, disco cifrado y
+  Amazon Linux 2023 estándar; las variables de entorno llegan al contenedor en un env-file
+  (D-44). **El ALB nunca queda abierto a internet:**
+  - `api_exposure = alb`: CloudFront delante (`cdn.tf`, HTTPS con su certificado). El ALB solo
+    admite la lista de prefijos de CloudFront y exige la cabecera `X-Releasy-Origin-Verify`
+    con un secreto aleatorio; sin ella responde 403.
+  - `api_exposure = api_gateway`: ALB interno, alcanzable solo desde el VPC Link de la
+    **HTTP API** (con throttling).
+
+  Opciones: `instance_type`, `min_instances`, `max_instances`, `cpu_target`,
+  `detailed_monitoring`, `xray_tracing`, `env_vars`.
 - **`observability`:** grupo de logs (retención configurable), SNS por email y alarmas de
   CPU, errores 5xx y latencia p95.
 
@@ -144,9 +199,10 @@ terraform fmt -recursive -check ../..
 ### Plantilla `angular-springboot` (front + API en un dominio)
 
 Combina los módulos `network`, `backend`, `frontend` y `observability`. CloudFront sirve
-el front desde S3 y **enruta `/api/*` al ALB del backend** (mismo dominio, sin CORS). El
-backend usa `api_exposure = alb` (CloudFront es la puerta pública; API Gateway no se usa
-en esta plantilla). Reúne las opciones del front y del backend. Se valida igual
+el front desde S3 y **enruta `/api/*` al ALB del backend** (mismo dominio, sin CORS). CloudFront
+habla con el ALB por HTTP (el ALB no tiene certificado) y le añade la cabecera secreta; el ALB
+solo admite las IP de CloudFront (D-44, resuelve L-03). El backend usa `api_exposure = alb`
+(CloudFront es la puerta pública; API Gateway no se usa en esta plantilla). Reúne las opciones del front y del backend. Se valida igual
 (`init -backend=false`, `validate`, `fmt`).
 
 ## Bootstrap: rol del cliente (`bootstrap/releasy-deploy-role.yaml`)
@@ -198,7 +254,8 @@ https://<region>.console.aws.amazon.com/cloudformation/home?region=<region>#/sta
 ## Runbook de despliegue
 
 Procedimiento seguido en la primera prueba real (D-39). Solo `angular-static` se probó
-de extremo a extremo; las otras dos plantillas se han validado con `terraform validate`.
+de extremo a extremo; `springboot-api`, `angular-springboot` y `postgresql` se han validado con
+`terraform validate` y sus bloqueos conocidos están corregidos (D-44), pero falta probarlas en AWS.
 Los marcadores `<...>` se sustituyen por valores propios; no se guardan secretos en el repo.
 
 1. **Preparar el perfil AWS.** Crear un usuario IAM de pruebas con clave de acceso y
@@ -220,7 +277,7 @@ Los marcadores `<...>` se sustituyen por valores propios; no se guardan secretos
    # backend_override.tf: fuerza el estado local
    #   terraform { backend "local" {} }
    # terraform.tfvars: region, state_bucket_name (releasy-state-<ID_CUENTA>),
-   #   github_token_secret_arn, releasy_repo_url y releasy_repo_branch (ver variables.tf)
+   #   releasy_repo_url y releasy_repo_branch (ver variables.tf)
    terraform init
    terraform plan
    terraform apply
@@ -238,10 +295,14 @@ Los marcadores `<...>` se sustituyen por valores propios; no se guardan secretos
 4. **Crear el stack del rol desde el portal.** En *Conectar AWS* el portal muestra el
    enlace *Quick-create* de CloudFormation. El cliente lo abre en su consola, crea el
    stack `ReleEasy-DeployRole`, copia la salida `RoleArn` y la pega en el portal; el
-   backend la valida con `sts:AssumeRole` y el External ID.
+   backend la valida con `sts:AssumeRole` y el External ID. **Si el stack ya existía**,
+   actualizarlo con la plantilla nueva (*Update stack → Replace template*, misma URL): D-42
+   y D-44 cambiaron los permisos.
 
 5. **Conectar GitHub y crear la aplicación.** Instalar y autorizar la GitHub App, elegir la
-   plantilla `angular-static`, el repositorio y la rama. Al crear la app se lanza el
+   plantilla, el repositorio y la rama (la plantilla `postgresql` no pide repositorio).
+   El repositorio debe cumplir el contrato de la plantilla: `/frontend` con `package-lock.json`,
+   `/backend` con Maven y Java 21, puerto 8080 y `/actuator/health`. Al crear la app se lanza el
    release del último commit (Step Functions → `releasy-build` → `releasy-deploy`).
 
 6. **Redesplegar si falla.** En el detalle de la app, botón *Redesplegar*
@@ -249,27 +310,31 @@ Los marcadores `<...>` se sustituyen por valores propios; no se guardan secretos
    pero no uno `PENDING`, `RUNNING` o `SUCCEEDED`. Para ver la causa, revisar los logs de
    CodeBuild (`/aws/codebuild/releasy-build` y `releasy-deploy`).
 
-7. **Comprobar.** El release debe llegar a `SUCCEEDED` en el portal; la ejecución de Step
-   Functions debe terminar en verde; la URL de CloudFront de la app abre la aplicación.
+7. **Comprobar.** El release pasa por `RUNNING` y llega a `SUCCEEDED` en el portal; la
+   ejecución de Step Functions termina en verde y la app muestra su URL real (CloudFront,
+   API Gateway o la cadena de conexión de PostgreSQL). Con backend: `GET <url>/actuator/health`
+   (o `<url>/api/...` en la combinada) responde 200, y el DNS del ALB, llamado directamente,
+   no responde (solo admite CloudFront). Las plantillas con backend tardan unos 10 minutos
+   (NAT, ALB y arranque de las instancias) y con base de datos, unos 20.
 
 ### Limitaciones a tener presentes
 
-Las opciones del catálogo (WAF, RUM, email de alarmas) **no llegan todavía a Terraform**,
-así que marcarlas en el portal no crea esos recursos. Otras que conviene conocer antes de
-probar las plantillas con backend (D-40):
+Corregidas en D-41 a D-44: las opciones del catálogo llegan a Terraform; el orden de ECR; el
+HTTPS de CloudFront hacia el ALB; `RUNNING`, la URL real de la app y los releases huérfanos;
+el bloqueo del estado, y el token para repositorios privados. Siguen vigentes:
 
-- **`angular-springboot`:** CloudFront habla con el ALB por HTTPS (`https-only`), pero el ALB
-  solo escucha HTTP en el 80, así que `/api/*` no llegará al backend hasta corregirlo.
-- **ECR:** el build sube la imagen antes de que Terraform cree el repositorio (D-37), así que el
-  primer despliegue de `springboot-api` y `angular-springboot` fallará.
-- **Estado en el portal:** en modo real el release pasa de `PENDING` a `SUCCEEDED`/`FAILED` sin
-  `RUNNING`, y la app conserva la URL provisional; la URL real está en el release y en
-  `terraform output url`.
-- **Repos privados:** el build no recibe todavía el token de la GitHub App; usar un repo público.
+- **Las pruebas del backend no tienen Docker:** `mvnw verify` se ejecuta dentro de un
+  contenedor, así que las pruebas con Testcontainers fallan.
+- **Tramo CloudFront → ALB por HTTP:** va cifrado hasta CloudFront, pero de CloudFront al ALB
+  viaja por la red de AWS sin TLS. Para cifrarlo hace falta un dominio y un certificado propios.
+- **Plantillas desde una rama:** el deploy clona `develop` del repo público. Quien pueda escribir
+  en esa rama cambia la infraestructura de todos los clientes; mejor fijar un tag o un commit.
+- **Proveedores de Terraform sin lockfile:** `terraform init` descarga la última versión que
+  cumple `~> 5.0`; no se versionan los `.terraform.lock.hcl`.
 - **Configuración:** la URL de la plantilla del rol va en `RELEASY_AWS_ROLE_TEMPLATE_URL` (con
   `AWS_`); si no, el portal desactiva el botón *Quick-create*.
 
-La lista completa de deuda técnica conocida está en D-39 y D-40 (y en la Tabla 17 del TFM).
+La lista completa de deuda técnica está en D-39, D-40 y D-44 (y en la Tabla 17 del TFM).
 
 ## Runbook de desmontaje
 

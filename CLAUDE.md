@@ -7,10 +7,10 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 1. El **cliente se registra** en el portal (empresa, email y contraseña) e inicia sesión. Hay dos roles: `CLIENT` y `ADMIN`.
 2. **Conecta su cuenta de AWS:** el portal le da un External ID y un enlace *Quick-create* de CloudFormation que crea el rol `ReleEasyDeployRole` (confía en la cuenta de la plataforma y exige el External ID). Después pega el ARN del rol y la plataforma lo verifica con `sts:AssumeRole`. **Ya no se usa AWS Organizations ni `CreateAccount`** (D-18).
 3. **Conecta GitHub** instalando la GitHub App de ReleEasy y **autorizándola con su usuario (OAuth)**. Así da acceso de solo lectura a los repos que elige y la app recibe los push. El cliente no crea nada: solo instala y autoriza, y ve ReleEasy en su GitHub, en *Settings → Applications* (D-25, D-26).
-4. **Elige una plantilla** del catálogo: Angular, Spring Boot o Angular + Spring Boot. Rellena su **formulario de componentes opcionales** (observabilidad, WAF, dominio, API Gateway, autoescalado de EC2, variables de entorno…), le **asigna un repositorio y una rama**, e indica su **uso estimado**. Mientras tanto ve el **coste mensual estimado**, separado en AWS y cuota de ReleEasy (D-20, D-22).
+4. **Elige una plantilla** del catálogo: Angular, Spring Boot, Angular + Spring Boot o PostgreSQL (esta última sin repositorio, D-43). Rellena su **formulario de componentes opcionales** (observabilidad, WAF, dominio, API Gateway, autoescalado de EC2, variables de entorno…), le **asigna un repositorio y una rama**, e indica su **uso estimado**. Mientras tanto ve el **coste mensual estimado**, separado en AWS y cuota de ReleEasy (D-20, D-22).
 5. Al crear la app se despliega el último commit, y después cada **merge a la rama**: el webhook dispara Step Functions + CodeBuild + Terraform en la cuenta del cliente.
 6. El cliente ve sus apps, su URL, sus componentes, su coste y sus releases (`PENDING`, `RUNNING`, `SUCCEEDED` o `FAILED`). El **administrador** ve a todos los clientes, sus conexiones y sus apps, en solo lectura.
-7. **Base de datos:** fuera de alcance por ahora (D-19).
+7. **Base de datos:** RDS PostgreSQL opcional en las plantillas con Spring Boot (D-42) y plantilla independiente `postgresql`, sin repositorio y con acceso por lista de IPs (D-43). Ambas del 2026-11-30; sustituyen a D-19.
 8. **Sin ECS Fargate ni SQS** (D-23): el backend Spring Boot corre en EC2 con Auto Scaling detrás de un ALB.
 
 ## Estado (actualizado 2026-11-10)
@@ -22,6 +22,42 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 | 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). Incluye botón "Redesplegar" y enlace *Quick-create* regional, que se desactiva si falta la URL de la plantilla. **55 pruebas** Vitest. |
 | 4. Terraform y pipelines | ✅ **Completa y validada; probada en AWS real solo con `angular-static`** (release `SUCCEEDED` y URL de CloudFront abierta; resultados en D-39, pasos en el runbook de `backend/deploy/README.md`). Las otras dos plantillas solo se validaron con `terraform validate`. Piezas: `bootstrap/releasy-deploy-role.yaml` (D-28 y D-38); plantillas `angular-static`, `springboot-api` y `angular-springboot` con los módulos `network`/`frontend`/`backend`/`observability` (D-29 a D-31); `platform/` (D-32 y D-35); y `pipelines/` (D-33, D-34 y D-37). **Falta** (D-39 y D-40): pasar las opciones del catálogo a Terraform; resolver el orden de ECR y el HTTPS de CloudFront hacia el ALB antes de probar las plantillas con backend; RUNNING y URL de la app en modo real; token de GitHub para repos privados. |
 | 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-40), `backend/docs/github-app.md`, `backend/deploy/README.md`, `frontend/README.md`, `SESION-Y-USUARIOS.md` y la memoria `TFM.docx`, con el **capítulo 4 reescrito el 2026-11-10**. Faltan el diagrama (Figura 3) y el README de puesta en marcha. |
+
+## Sesión del 2026-11-30 (sin commit todavía)
+
+- **D-41 (L-01 resuelto en código):** las opciones del catálogo llegan a Terraform. Variable = clave del catálogo; `OPTIONS_JSON` → `releasy.auto.tfvars.json`, filtrado de reservadas. Se corrigió además que el Deploy no recibía `COMMIT_SHA`. Los `select` se validan contra sus opciones (portal y API).
+- **D-42:** módulo `templates/modules/database` (RDS PostgreSQL 16) y grupo "Base de datos" en `springboot-api` y `angular-springboot`; credenciales en Secrets Manager → `SPRING_DATASOURCE_*`; nueva política `ReleEasy-Database` en el rol del cliente; costes de RDS en el estimador. Pruebas: 58 (portal) y 83 (API).
+- **D-43:** plantilla `postgresql` (RDS en subred pública, solo desde `db_allowed_cidr`, TLS obligatorio) **sin repositorio**: `needsRepository(template)` en portal y API, apps con `repository`/`branch` a `null`, `ReleaseLauncher.launchInfrastructure` (release con `commitSha` nulo; a Step Functions se le pasa `"none"`) y estado `Choice` `HasSourceCode` que salta el build. `network` tiene `enable_nat`. Pruebas: 62 (portal) y 87 (API).
+- **D-44 (seguridad y plantillas con backend desplegables):**
+  - **Bloqueos corregidos:**
+    - ECR: lo crea el build y Terraform lo adopta con `import`;
+    - CloudFront → ALB: `http-only` con una cabecera secreta, y el ALB solo admite CloudFront;
+    - el ASG usa `latest_version` (antes `$Latest` no renovaba las instancias);
+    - AMI AL2023 estándar (no *minimal*);
+    - nombres de ALB y TG con hash;
+    - token de GitHub de solo lectura por repo y release (`GithubGateway.repositoryReadToken`);
+    - la máquina de estados escribe `RUNNING`, `SUCCEEDED` con la URL real de la app y `FAILED` (`MarkFailed`, sin huérfanos en `PENDING`);
+    - `use_lockfile`;
+    - ARN de ACM en el catálogo.
+  - **Seguridad:**
+    - el código del cliente compila en contenedores sin credenciales;
+    - roles separados para build y deploy;
+    - huella SHA-256 del dist y sin enlaces simbólicos;
+    - `springboot-api` con CloudFront (HTTPS) delante del ALB;
+    - `env_vars` por env-file (antes había inyección en el user-data);
+    - IMDSv2 y EBS cifrado;
+    - SHA-256 de Terraform;
+    - rol del cliente sin `route53:*` ni `acm:*`;
+    - bucket de estado solo por TLS y con ciclo de vida;
+    - `SecurityHeadersPolicy` y límite por IP en el WAF.
+  - La máquina de estados tiene **una sola copia**: `platform/stepfunctions.tf` carga `state-machine.asl.json` con `templatefile`.
+- **Validado:** `terraform validate` correcto en las 4 plantillas y en `platform/`. Pruebas: **63 (portal) y 79 (API)**. Las cifras anteriores de la API (83 y 87) sumaban informes viejos de `target/`: hay que contar con el directorio limpio.
+- **Pendiente** (todo con confirmación):
+  - `apply` de `platform/`: roles nuevos y máquina de estados;
+  - actualizar el stack del rol del cliente;
+  - subir las plantillas a `develop`, porque el deploy las clona de ahí;
+  - prueba real de `springboot-api`, `angular-springboot` y `postgresql`;
+  - registrar D-41 a D-44 en el capítulo 4 del TFM.
 
 ## Dónde retomar (sesión del 2026-11-10)
 
@@ -43,7 +79,7 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 
 **`.env` para AWS real:** el compañero pasó uno, que está en `~/Downloads/.env`. Es igual al `backend/.env` actual, pero con:
 - `RELEASY_AWS_MODE=real`;
-- la cuenta de la plataforma `053214907144` (la suya, en `us-east-1`);
+- la cuenta de la plataforma `053214907144` (es del usuario, Fabián; el compañero desplegó ahí la plataforma y el stack `releasy-connection`; `us-east-1`);
 - `AWS_PROFILE=releasy`.
 
 Problemas de ese archivo:
@@ -53,7 +89,7 @@ Problemas de ese archivo:
 
 Todavía no se ha copiado a `backend/.env`.
 
-**Disco casi lleno** (unos 740 MB libres el 2026-11-10): `terraform init` falla al descargar el provider (unos 700 MB). Hay que liberar espacio antes de validar Terraform.
+**Disco:** resuelto (28 GB libres el 2026-11-30).
 
 **Para verlo funcionar en local (modo mock):**
 1. **API:** F5 "ReleEasy API (mock)" (lee `backend/.env`: AWS simulado, GitHub real).
@@ -93,7 +129,7 @@ Todavía no se ha copiado a `backend/.env`.
 - Nunca guardar secretos en el repo: usar variables de entorno, `.env.example` y Secrets Manager en AWS.
 - En la raíz solo están `frontend/` y `backend/`, más `DEPENDENCIAS.txt`, `SESION-Y-USUARIOS.md` (dónde se guardan usuarios y sesión), `TFM.docx` y `PLANTILLA.docx` (memoria del TFM y plantilla de UNIR, versionadas para el compañero), `CLAUDE.md`, `.gitignore` y `.vscode/` (D-13).
 - **Memoria del TFM:** al terminar cada fase, registrar lo hecho en el capítulo 4 de `TFM.docx` (en español, tono académico). Los capítulos 1 a 3 los escriben los autores: no tocarlos sin que lo pidan. No hay pandoc ni LibreOffice: se edita el XML y se valida con el skill docx.
-- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-41**).
+- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-45**).
 - **Registrar toda dependencia, herramienta, extensión, provider de Terraform o imagen base en `DEPENDENCIAS.txt`** (con versión, ámbito, forma de instalación y fecha) y añadir una línea al historial del final.
 - El usuario suele tener su propio `ng serve` en el puerto 4200: hacer las pruebas en otro puerto y no matar su proceso. Excepción: para probar la GitHub App, el portal tiene que estar en el 4200 (Callback URL).
 
@@ -133,7 +169,7 @@ Este equipo es Windows, no macOS; el arranque difiere del bloque anterior.
   - Administrador: `GET /api/tenants`, `GET /api/tenants/{id}` y `GET /api/tenants/{id}/apps`.
   - App (propietario o admin): `GET /api/apps/{id}`, `GET /api/apps/{id}/releases` y `POST /api/apps/{id}/releases` (redespliegue manual, D-36).
   - `App{id,tenantId,name,templateId,repository,branch,options,usage,url,createdAt,updatedAt}`. Errores en formato ProblemDetail.
-- **Plantillas (D-22):** `core/templates/template-catalog.ts` define de forma declarativa las 3 plantillas, con grupos de opciones (`toggle`, `select`, `number`, `text` y `keyvalue`, más `visibleWhen`), campos y perfiles de uso. Incluye `validateOptions` (la API lo replica en `TemplateCatalog`, con los mismos mensajes) y `describeOptions`.
+- **Plantillas (D-22):** `core/templates/template-catalog.ts` define de forma declarativa las 4 plantillas (la de PostgreSQL, sin repositorio), con grupos de opciones (`toggle`, `select`, `number`, `text` y `keyvalue`, más `visibleWhen`), campos y perfiles de uso. Incluye `validateOptions` (la API lo replica en `TemplateCatalog`, con los mismos mensajes) y `describeOptions`.
 - **Costes (D-20):** precios de referencia de eu-west-1 en `core/pricing/aws-prices.ts` y la función pura `estimateMonthlyCost(template, options, usage)` en `core/pricing/cost-estimator.ts`. La cuota simulada es de 9 USD por app y mes.
 - Rutas:
   - `/login` y `/register`;

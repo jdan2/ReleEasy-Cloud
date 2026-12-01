@@ -40,17 +40,17 @@ variable "tags" {
 }
 
 # --- Opciones del catalogo (grupo front-security, front-observability, front-domain) ---
-variable "enable_waf" {
+variable "waf" {
   type    = bool
   default = false
 }
 
-variable "enable_alarms" {
+variable "front_alarms" {
   type    = bool
   default = true
 }
 
-variable "enable_rum" {
+variable "front_rum" {
   type    = bool
   default = false
 }

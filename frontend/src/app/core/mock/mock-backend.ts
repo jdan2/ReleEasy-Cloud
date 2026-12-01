@@ -12,7 +12,7 @@ import {
   Tenant,
   User,
 } from '../api/models';
-import { TEMPLATES, findTemplate, validateOptions } from '../templates/template-catalog';
+import { TEMPLATES, findTemplate, needsRepository, validateOptions } from '../templates/template-catalog';
 import { Template } from '../templates/template.model';
 
 /** Error de negocio simulado; el interceptor lo convierte en una respuesta HTTP con Problem Details. */
@@ -60,6 +60,9 @@ interface MockState {
   releases: MockRelease[];
   pushCounter: number;
 }
+
+/** Mensaje de los releases de las plantillas sin código (postgresql, D-43). */
+const INFRA_RELEASE_MESSAGE = 'Aprovisionamiento de la infraestructura';
 
 const DEMO_COMMITS = [
   'Merge pull request #12 from equipo/catalogo-nuevo',
@@ -195,11 +198,13 @@ export class MockBackend {
     if (this.state.apps.some((a) => a.tenantId === tenant.id && a.name === request.name)) {
       throw new MockApiError(409, `Ya tienes una aplicación llamada '${request.name}'`);
     }
-    const repository = this.myRepositories(token).find((r) => r.fullName === request.repository);
-    if (!repository) {
+    // Las plantillas sin código (postgresql, D-43) no usan repositorio ni GitHub.
+    const withRepo = needsRepository(template);
+    const repository = withRepo ? this.myRepositories(token).find((r) => r.fullName === request.repository) : undefined;
+    if (withRepo && !repository) {
       throw new MockApiError(400, `El repositorio ${request.repository} no está en tu instalación de GitHub`);
     }
-    if (!repository.branches.includes(request.branch)) {
+    if (withRepo && !repository!.branches.includes(request.branch ?? '')) {
       throw new MockApiError(400, `La rama ${request.branch} no existe en ${request.repository}`);
     }
     const errors = validateOptions(template, request.options ?? {});
@@ -212,8 +217,8 @@ export class MockBackend {
       tenantId: tenant.id,
       name: request.name,
       templateId: template.id,
-      repository: repository.fullName,
-      branch: request.branch,
+      repository: repository?.fullName ?? null,
+      branch: withRepo ? request.branch : null,
       options: structuredClone(request.options),
       usage: structuredClone(request.usage ?? {}),
       url: `https://${request.name}-${slug(tenant.name)}.apps.releasy.local`,
@@ -221,8 +226,9 @@ export class MockBackend {
       updatedAt: now,
     };
     this.state.apps.push(app);
-    // Como si el cliente hiciera su primer merge a la rama poco después del alta.
-    this.addPush(app.id, Date.now() + FIRST_PUSH_DELAY_MS);
+    // Como si el cliente hiciera su primer merge a la rama poco después del alta (o, sin
+    // repositorio, como el aprovisionamiento inicial de la infraestructura).
+    this.addPush(app.id, Date.now() + FIRST_PUSH_DELAY_MS, !withRepo);
     this.save();
     return this.appView(app);
   }
@@ -286,10 +292,12 @@ export class MockBackend {
     if (this.state.releases.some((r) => r.data.appId === app.id && r.finishedAt > now)) {
       throw new MockApiError(
         409,
-        `El último commit de la rama ${app.branch} ya tiene un release en curso o desplegado correctamente. Haz un commit nuevo para desplegar otra vez.`,
+        app.branch === null
+          ? 'La infraestructura ya tiene un release en curso o desplegado correctamente.'
+          : `El último commit de la rama ${app.branch} ya tiene un release en curso o desplegado correctamente. Haz un commit nuevo para desplegar otra vez.`,
       );
     }
-    this.addPush(app.id, now);
+    this.addPush(app.id, now, app.repository === null);
     this.save();
     const created = this.state.releases[this.state.releases.length - 1];
     return releaseView(created, now);
@@ -303,9 +311,14 @@ export class MockBackend {
 
   // ---------- Internos ----------
 
-  private addPush(appId: string, start: number): void {
-    const message = DEMO_COMMITS[this.state.pushCounter++ % DEMO_COMMITS.length];
-    this.state.releases.push(newRelease(appId, start, message, RELEASE_QUEUE_MS, RELEASE_RUN_MS));
+  /** Simula un release: un commit de ejemplo o, si `infraOnly`, solo la infraestructura (sin commit). */
+  private addPush(appId: string, start: number, infraOnly = false): void {
+    const message = infraOnly ? INFRA_RELEASE_MESSAGE : DEMO_COMMITS[this.state.pushCounter++ % DEMO_COMMITS.length];
+    const release = newRelease(appId, start, message, RELEASE_QUEUE_MS, RELEASE_RUN_MS);
+    if (infraOnly) {
+      release.data.commitSha = null;
+    }
+    this.state.releases.push(release);
   }
 
   private userFor(token: string | null): MockUser {

@@ -12,6 +12,14 @@ locals {
   log_group_name = "/releasy/${local.name_prefix}"
 }
 
+# El pipeline de build crea el repositorio ECR (si no existe) antes del primer apply,
+# para poder subir la imagen que las instancias van a arrancar. Terraform lo adopta aqui;
+# si ya esta en el estado, el bloque no hace nada (D-44).
+import {
+  to = module.backend.aws_ecr_repository.app
+  id = local.name_prefix
+}
+
 module "network" {
   source = "../modules/network"
 
@@ -34,11 +42,17 @@ module "backend" {
   max_instances       = var.max_instances
   cpu_target          = var.cpu_target
   detailed_monitoring = var.detailed_monitoring
-  # El ALB es el origen de /api/* en CloudFront: siempre publico (modo alb).
-  api_exposure   = "alb"
-  env_vars       = var.env_vars
-  enable_xray    = var.enable_xray
-  log_group_name = local.log_group_name
+  # El ALB es el origen de /api/* en CloudFront (modo alb): solo admite peticiones de
+  # CloudFront con la cabecera secreta. La distribucion es la del modulo frontend.
+  api_exposure            = "alb"
+  create_api_distribution = false
+  env_vars                = var.env_vars
+  enable_xray             = var.xray_tracing
+
+  # Credenciales de la base de datos, si la hay (SPRING_DATASOURCE_*).
+  enable_database = var.database
+  db_secret_arn   = var.database ? module.database[0].secret_arn : ""
+  log_group_name  = local.log_group_name
 }
 
 module "frontend" {
@@ -53,8 +67,10 @@ module "frontend" {
   tenant_slug = var.tenant_slug
   tags        = var.tags
 
-  # CloudFront enruta /api/* al ALB del backend.
-  api_origin_domain = module.backend.alb_dns_name
+  # CloudFront enruta /api/* al ALB del backend, con la cabecera secreta que el ALB exige.
+  api_origin_domain       = module.backend.alb_dns_name
+  api_origin_header_name  = module.backend.origin_header_name
+  api_origin_header_value = module.backend.origin_header_value
 
   enable_waf          = var.waf
   enable_alarms       = var.front_alarms
@@ -76,4 +92,27 @@ module "observability" {
 
   autoscaling_group_name = module.backend.autoscaling_group_name
   alb_arn_suffix         = module.backend.alb_arn_suffix
+}
+
+# --- Base de datos opcional (D-42): RDS PostgreSQL en las subredes privadas ---
+module "database" {
+  source = "../modules/database"
+  count  = var.database ? 1 : 0
+
+  name_prefix = local.name_prefix
+  vpc_id      = module.network.vpc_id
+  subnet_ids  = module.network.private_subnet_ids
+  tags        = var.tags
+
+  # Solo las instancias del backend pueden conectarse.
+  allowed_security_group_ids = [module.backend.instance_security_group_id]
+
+  db_instance_class        = var.db_instance_class
+  db_storage_gb            = var.db_storage_gb
+  db_multi_az              = var.db_multi_az
+  db_backup_retention_days = var.db_backup_retention_days
+
+  log_retention_days = var.log_retention_days
+  enable_alarms      = var.backend_alarms
+  alarm_topic_arn    = module.observability.alerts_topic_arn
 }

@@ -13,16 +13,17 @@
 
     @if (!connected()) {
       <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Para crear aplicaciones necesitas
-        @if (tenant()?.aws?.status !== 'CONNECTED') {
+        Para crear {{ needsRepo() ? 'aplicaciones' : 'esta base de datos' }} necesitas
+        @if (!awsConnected()) {
           <a routerLink="/portal/aws" class="link">conectar tu cuenta de AWS</a>
         }
-        @if (tenant()?.aws?.status !== 'CONNECTED' && tenant()?.github?.status !== 'CONNECTED') {
+        @if (needsRepo() && !awsConnected() && !githubConnected()) {
           y
         }
-        @if (tenant()?.github?.status !== 'CONNECTED') {
+        @if (needsRepo() && !githubConnected()) {
           <a routerLink="/portal/github" class="link">conectar GitHub</a>
-        }. Mientras tanto puedes configurar la plantilla y ver su coste.
+        }
+        . Mientras tanto puedes configurar la plantilla y ver su coste.
       </div>
     }
 
@@ -44,47 +45,61 @@
               />
               <p class="form-hint">Minúsculas, dígitos y guiones.</p>
             </div>
-            <div>
-              <label class="form-label" for="app-repo">Repositorio</label>
-              <select
-                id="app-repo"
-                name="repository"
-                class="form-input"
-                [disabled]="repositories().length === 0"
-                (change)="selectRepository($any($event.target).value)"
-              >
-                <option value="" [selected]="repository() === ''">
-                  {{ repositories().length === 0 ? 'Conecta GitHub primero' : 'Elige un repositorio' }}
-                </option>
-                @for (repo of repositories(); track repo.fullName) {
-                  <option [value]="repo.fullName" [selected]="repo.fullName === repository()">{{ repo.fullName }}</option>
-                }
-              </select>
-            </div>
-            <div>
-              <label class="form-label" for="app-branch">Rama</label>
-              <select
-                id="app-branch"
-                name="branch"
-                class="form-input"
-                [disabled]="branches().length === 0"
-                (change)="branch.set($any($event.target).value)"
-              >
-                @for (b of branches(); track b) {
-                  <option [value]="b" [selected]="b === branch()">{{ b }}</option>
-                }
-              </select>
-              <p class="form-hint">Cada merge a esta rama despliega.</p>
-            </div>
+            @if (needsRepo()) {
+              <div>
+                <label class="form-label" for="app-repo">Repositorio</label>
+                <select
+                  id="app-repo"
+                  name="repository"
+                  class="form-input"
+                  [disabled]="repositories().length === 0"
+                  (change)="selectRepository($any($event.target).value)"
+                >
+                  <option value="" [selected]="repository() === ''">
+                    {{
+                      repositories().length === 0
+                        ? 'Conecta GitHub primero'
+                        : 'Elige un repositorio'
+                    }}
+                  </option>
+                  @for (repo of repositories(); track repo.fullName) {
+                    <option [value]="repo.fullName" [selected]="repo.fullName === repository()">
+                      {{ repo.fullName }}
+                    </option>
+                  }
+                </select>
+              </div>
+              <div>
+                <label class="form-label" for="app-branch">Rama</label>
+                <select
+                  id="app-branch"
+                  name="branch"
+                  class="form-input"
+                  [disabled]="branches().length === 0"
+                  (change)="branch.set($any($event.target).value)"
+                >
+                  @for (b of branches(); track b) {
+                    <option [value]="b" [selected]="b === branch()">{{ b }}</option>
+                  }
+                </select>
+                <p class="form-hint">Cada merge a esta rama despliega.</p>
+              </div>
+            }
           </div>
-          <details class="mt-4 text-sm">
-            <summary class="cursor-pointer text-slate-600">Qué debe tener el repositorio</summary>
-            <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
-              @for (rule of t.repoContract; track rule) {
-                <li>{{ rule }}</li>
-              }
-            </ul>
-          </details>
+          @if (needsRepo()) {
+            <details class="mt-4 text-sm">
+              <summary class="cursor-pointer text-slate-600">Qué debe tener el repositorio</summary>
+              <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
+                @for (rule of t.repoContract; track rule) {
+                  <li>{{ rule }}</li>
+                }
+              </ul>
+            </details>
+          } @else {
+            <p class="form-hint mt-4">
+              Esta plantilla no compila código, así que no necesita repositorio.
+            </p>
+          }
         </section>
 
         <!-- Componentes opcionales -->
@@ -95,7 +110,11 @@
             <div class="mt-4 grid gap-4 sm:grid-cols-2">
               @for (field of group.fields; track field.key) {
                 @if (isVisible(field.visibleWhen, options())) {
-                  <div [class]="field.type === 'toggle' || field.type === 'keyvalue' ? 'sm:col-span-2' : ''">
+                  <div
+                    [class]="
+                      field.type === 'toggle' || field.type === 'keyvalue' ? 'sm:col-span-2' : ''
+                    "
+                  >
                     <app-option-field
                       [field]="field"
                       [value]="options()[field.key]"
@@ -108,50 +127,54 @@
           </section>
         }
 
-        <!-- Uso estimado -->
-        <section class="card">
-          <h2 class="card-title">Uso estimado</h2>
-          <p class="mt-1 text-sm text-slate-500">Solo sirve para calcular el coste; puedes cambiarlo cuando quieras.</p>
-          <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="Perfiles de uso">
-            @for (preset of t.usagePresets; track preset.id) {
-              <button
-                type="button"
-                class="rounded-md px-3 py-1.5 text-sm ring-1 ring-inset"
-                [class]="
-                  activePreset() === preset.id
-                    ? 'bg-indigo-600 text-white ring-indigo-600'
-                    : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
-                "
-                [title]="preset.description"
-                (click)="applyPreset(preset)"
-              >
-                {{ preset.label }}
-              </button>
-            }
-          </div>
-          <div class="mt-4 grid gap-4 sm:grid-cols-2">
-            @for (field of visibleUsageFields(); track field.key) {
-              <div>
-                <label class="form-label" [for]="'usage-' + field.key">{{ field.label }}</label>
-                <div class="flex items-center gap-2">
-                  <input
-                    [id]="'usage-' + field.key"
-                    type="number"
-                    class="form-input"
-                    [min]="field.min"
-                    [step]="field.step ?? 1"
-                    [value]="usage()[field.key]"
-                    (input)="setUsage(field.key, $any($event.target).valueAsNumber)"
-                  />
-                  <span class="mt-1 shrink-0 text-sm text-slate-500">{{ field.unit }}</span>
+        <!-- Uso estimado (las plantillas sin tráfico propio, como postgresql, no lo piden) -->
+        @if (t.usageFields.length > 0) {
+          <section class="card">
+            <h2 class="card-title">Uso estimado</h2>
+            <p class="mt-1 text-sm text-slate-500">
+              Solo sirve para calcular el coste; puedes cambiarlo cuando quieras.
+            </p>
+            <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="Perfiles de uso">
+              @for (preset of t.usagePresets; track preset.id) {
+                <button
+                  type="button"
+                  class="rounded-md px-3 py-1.5 text-sm ring-1 ring-inset"
+                  [class]="
+                    activePreset() === preset.id
+                      ? 'bg-indigo-600 text-white ring-indigo-600'
+                      : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
+                  "
+                  [title]="preset.description"
+                  (click)="applyPreset(preset)"
+                >
+                  {{ preset.label }}
+                </button>
+              }
+            </div>
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+              @for (field of visibleUsageFields(); track field.key) {
+                <div>
+                  <label class="form-label" [for]="'usage-' + field.key">{{ field.label }}</label>
+                  <div class="flex items-center gap-2">
+                    <input
+                      [id]="'usage-' + field.key"
+                      type="number"
+                      class="form-input"
+                      [min]="field.min"
+                      [step]="field.step ?? 1"
+                      [value]="usage()[field.key]"
+                      (input)="setUsage(field.key, $any($event.target).valueAsNumber)"
+                    />
+                    <span class="mt-1 shrink-0 text-sm text-slate-500">{{ field.unit }}</span>
+                  </div>
+                  @if (field.help) {
+                    <p class="form-hint">{{ field.help }}</p>
+                  }
                 </div>
-                @if (field.help) {
-                  <p class="form-hint">{{ field.help }}</p>
-                }
-              </div>
-            }
-          </div>
-        </section>
+              }
+            </div>
+          </section>
+        }
 
         <!-- Botón para pantallas pequeñas (en grandes está en el lateral) -->
         <button type="submit" class="btn-primary lg:hidden" [disabled]="saving() || !connected()">
@@ -177,10 +200,21 @@
         @if (saveError(); as message) {
           <p class="alert-error mt-4" role="alert">{{ message }}</p>
         }
-        <button type="button" class="btn-primary mt-6 hidden w-full lg:flex" [disabled]="saving() || !connected()" (click)="submit()">
+        <button
+          type="button"
+          class="btn-primary mt-6 hidden w-full lg:flex"
+          [disabled]="saving() || !connected()"
+          (click)="submit()"
+        >
           {{ saving() ? 'Creando…' : 'Crear aplicación' }}
         </button>
-        <p class="form-hint mt-2 hidden lg:block">Al crearla se despliega el último commit de la rama; después, cada merge.</p>
+        <p class="form-hint mt-2 hidden lg:block">
+          {{
+            needsRepo()
+              ? 'Al crearla se despliega el último commit de la rama; después, cada merge.'
+              : 'Al crearla se aprovisiona la base de datos (tarda unos 10 minutos).'
+          }}
+        </p>
       </aside>
     </div>
   } @else if (!loadError()) {

@@ -287,7 +287,7 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
 - **Fecha:** 2026-10-26.
 - **Contexto:** las tres plantillas del catálogo (`angular-static`, `springboot-api`, `angular-springboot`) comparten piezas (red, front, backend, observabilidad). Había que decidir cómo estructurarlas para no duplicar código.
 - **Decisión:** cada plantilla es una composición raíz en `backend/deploy/templates/<plantilla>/` que usa **módulos reutilizables** en `templates/modules/` (`frontend`, y más adelante `network`, `backend`, `observability`). La primera implementada es `angular-static`, que usa solo `modules/frontend`.
-  - **Mapeo opción→variable:** cada opción del formulario del portal es una variable de Terraform (`waf`→`enable_waf`, `front_alarms`→`enable_alarms`, `front_rum`→`enable_rum`, `custom_domain`/`domain_name`, `notification_email`), de modo que `options{}` del `DeploymentRequest` se traduce directamente a infraestructura.
+  - **Mapeo opción→variable:** cada opción del formulario del portal es una variable de Terraform (`waf`, `front_alarms`, `front_rum`, `custom_domain`/`domain_name`, `notification_email`; desde D-41 el nombre de la variable es la clave del catálogo), de modo que `options{}` del `DeploymentRequest` se traduce directamente a infraestructura.
   - **Frontend:** bucket S3 privado (versionado y cifrado) + CloudFront con **Origin Access Control** (el bucket nunca es público), enrutado SPA (403/404 → `index.html`), y como opcionales WAF, alarmas con SNS por email, RUM y dominio propio con ACM. El módulo admite `api_origin_domain` para enrutar `/api/*` al backend (lo usará la plantilla combinada; en `angular-static` queda vacío).
   - **Dos proveedores AWS:** la región del cliente y `us-east-1`, obligatoria para WAF y las métricas de CloudFront. El módulo lo declara con `configuration_aliases`.
   - **Estado remoto:** el bloque `backend "s3"` se deja vacío; el pipeline inyecta la clave `tenants/<tenantId>/<appId>/terraform.tfstate` con `-backend-config`. En local se valida con `-backend=false`.
@@ -301,7 +301,7 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
   - **`network`:** VPC con subredes públicas (ALB) y privadas (instancias), en 2 zonas, con Internet Gateway y NAT (único por defecto, para contener coste).
   - **`backend`:** ECR, rol de instancia (lectura de ECR, logs, SSM y X-Ray opcional), launch template con user-data que instala Docker, se autentica contra ECR y arranca el contenedor (`docker run`), ASG con **instance refresh** (rolling + rollback automático), autoescalado por CPU (target tracking, solo si `max_instances > min_instances`), ALB con health check en `/actuator/health`, y **API Gateway (HTTP API) opcional** con VPC Link y throttling cuando `api_exposure = api_gateway` (entonces el ALB pasa a interno).
   - **`observability`:** grupo de logs con retención configurable, SNS con aviso por email y alarmas de CPU (ASG), errores 5xx y latencia p95 (ALB).
-- **Mapeo opción→variable:** `instance_type`, `min_instances`, `max_instances`, `cpu_target`, `api_exposure`, `api_throttle_rps`, `log_retention_days`, `backend_alarms`→`enable_alarms`, `detailed_monitoring`, `xray_tracing`→`enable_xray`, `env_vars`, `notification_email`.
+- **Mapeo opción→variable:** `instance_type`, `min_instances`, `max_instances`, `cpu_target`, `api_exposure`, `api_throttle_rps`, `log_retention_days`, `backend_alarms`, `detailed_monitoring`, `xray_tracing`, `env_vars`, `notification_email` (desde D-41, variable = clave del catálogo).
 - **Detalle técnico (dependencia circular):** `backend` necesita el nombre del grupo de logs y `observability` necesita el ASG y el ALB de `backend`. Para no crear un ciclo entre módulos, el **nombre del grupo de logs se fija en la composición** (`local.log_group_name = "/releasy/<prefijo>"`) y se pasa como literal a ambos módulos; así `backend` no depende del recurso que crea `observability`.
 - **Verificación:** `terraform init -backend=false` (3 módulos, provider AWS 5.100.0), `terraform validate` → "Success! The configuration is valid.", `terraform fmt` sin cambios pendientes. No se ejecutó `apply`; no se creó ningún recurso.
 - **Mejora futura:** los nombres de ALB y target group se truncan a 32 caracteres (límite de AWS); con slugs largos podrían colisionar. Conviene derivar un sufijo corto determinista cuando se afine la plantilla.
@@ -441,3 +441,99 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
 - **Configuración corregida:** `.env.example` traía `RELEASY_ROLE_TEMPLATE_URL`, que la API no lee (la propiedad `releasy.aws.role-template-url` se enlaza con `RELEASY_AWS_ROLE_TEMPLATE_URL`). Con el nombre incorrecto, el portal desactiva el botón *Quick-create*. Se deja solo el nombre correcto. También se eliminó la D-35 duplicada en este registro.
 - **TFM:** el capítulo 4 describe la plantilla del rol, los cuatro módulos de Terraform, la plataforma, el pipeline (credenciales por operación, Tabla 15), la prueba real y las limitaciones. Los capítulos 1 a 3 no se tocaron. Siguen diciendo que hay CI con GitHub Actions y que el portal se hace en el Sprint 3, y el 4.1.5 ya explica la diferencia.
 - **Verificación:** `./mvnw test` → 70 pruebas en verde; `ng test` → 55 en verde. `terraform validate` no se pudo repetir en esta sesión por falta de espacio en disco (el provider ocupa unos 700 MB); vale la validación de D-29 a D-37.
+
+## D-41 · Las opciones del catálogo llegan a Terraform (L-01)
+
+- **Fecha:** 2026-11-30.
+- **Contexto:** el pipeline solo pasaba a Terraform `app_name`, `tenant_slug`, `region` y `container_image`. WAF, RUM, alarmas, dominio, tamaño del autoescalado, etc. se creaban siempre con sus valores por defecto (L-01 del TFM, punto 1 de D-40).
+- **Decisión:**
+  - **Variable = clave del catálogo.** Se renombran las variables que no coincidían (`angular-static`: `enable_waf`→`waf`, `enable_alarms`→`front_alarms`, `enable_rum`→`front_rum`; plantillas con backend: `enable_xray`→`xray_tracing`). Así el `options{}` que ya se guarda en DynamoDB se pasa sin tabla de traducción.
+  - **Transporte:** la máquina de estados pasa al deploy `OPTIONS_JSON` (`States.JsonToString($.options)`), y `buildspec-deploy.yml` lo escribe como `releasy.auto.tfvars.json`.
+  - **Filtro en el pipeline:** se conservan solo las variables que declara la plantilla y **nunca las reservadas** (`region`, `tenant_role_arn`, `external_id`, `app_name`, `tenant_slug`, `tags`, `container_image`). Es necesario porque un `*.auto.tfvars.json` tiene más prioridad que `TF_VAR_*`: una opción llamada `tenant_role_arn` sustituiría el rol del cliente. La API ya descarta claves desconocidas (`TemplateCatalog.knownOptions`); el filtro es una segunda barrera.
+  - **Los `select` se validan contra sus opciones** en el portal y en la API (antes no se comprobaban). Ahora esos valores llegan a Terraform: sin esta comprobación, una petición manipulada podría pedir cualquier tipo de instancia.
+- **Bug corregido de paso:** el paso Deploy de Step Functions no recibía `COMMIT_SHA`, así que la imagen del backend se buscaba en ECR con la etiqueta vacía. Ahora se pasa (`platform/stepfunctions.tf` y `state-machine.asl.json`).
+- **Pendiente:** aplicar `terraform apply` de `platform/` para actualizar la máquina de estados, y probarlo en AWS real. `terraform validate` correcto (ver D-42).
+
+## D-42 · Base de datos PostgreSQL (RDS): opción de las plantillas con Spring Boot
+
+- **Fecha:** 2026-11-30.
+- **Contexto:** la D-19 dejó la base de datos fuera del alcance y anotó cómo añadirla. Los autores deciden incorporarla: como opción de las plantillas con Spring Boot y, además, como plantilla independiente (D-43).
+- **Decisión:**
+  - **Motor:** solo Amazon RDS for PostgreSQL 16, clases `db.t4g.micro|small|medium` (Graviton, las más baratas). Se descartan MySQL (duplica pruebas y precios sin valor añadido) y Aurora Serverless v2 (más cara en reposo, peor para un coste predecible).
+  - **Catálogo:** grupo "Base de datos" en `springboot-api` y `angular-springboot`, con `database` (activar), `db_instance_class`, `db_storage_gb` (20–1000), `db_multi_az` y `db_backup_retention_days` (1, 7, 14 o 35). Los campos solo se ven y se validan si `database` está activado.
+  - **Módulo `templates/modules/database`:** subred privada (el grupo de subredes usa las privadas de `network`); security group que solo acepta el 5432 desde el SG de las instancias del backend; cifrado en reposo; `rds.force_ssl = 1`; registro de las consultas de más de 1 s; logs de PostgreSQL en CloudWatch con la misma retención que los del backend; copias automáticas; almacenamiento gp3 que se amplía solo hasta el doble; **snapshot final al destruir** (borrar la app no borra los datos), y alarmas de CPU, espacio libre y conexiones si `backend_alarms` está activo.
+  - **Credenciales:** `random_password` + un secreto propio en Secrets Manager (`releasy-<cliente>-<app>-db`) con `host`, `port`, `dbname`, `username`, `password` y `jdbcUrl`. Al arrancar, cada instancia lee el secreto (su rol solo puede leer ese secreto) y lo escribe en `/etc/releasy/db.env` (permisos 600), que Docker pasa al contenedor como `SPRING_DATASOURCE_URL`, `_USERNAME` y `_PASSWORD`. Las credenciales no aparecen en el user-data ni en la línea de comandos. El esquema lo crea la propia app con Flyway o Liquibase (D-19).
+  - **Orden:** la salida `secret_arn` sale de la *versión* del secreto, que se crea después de la instancia de RDS. Así el launch template, y con él las instancias, espera a que la base de datos exista.
+  - **Permisos del rol del cliente:** nueva política `ReleEasy-Database` (lecturas de RDS en `*` y escrituras solo en recursos `releasy-*`, secretos `releasy-*` y KMS solo a través de RDS y Secrets Manager), grupo de logs `/aws/rds/instance/releasy-*` y rol vinculado de RDS. **Los clientes ya conectados deben actualizar su stack de CloudFormation** con la nueva versión de la plantilla para poder usar la base de datos.
+  - **Coste:** el estimador añade la instancia (por dos si hay Multi-AZ), el almacenamiento, las copias que superan el espacio gratuito, el secreto, los logs y las alarmas.
+- **Alternativa descartada: `manage_master_user_password` de RDS.** Con ella la contraseña no pasa por Terraform, pero RDS la rota cada 7 días. La app lee la contraseña al arrancar, así que tras la rotación dejaría de conectar. Habría que cambiar la app del cliente (Spring Cloud AWS o el *AWS Advanced JDBC Wrapper*) y se rompe el contrato "solo Spring Boot estándar".
+- **Contrapartida asumida:** la contraseña queda también en el estado de Terraform, que está en el bucket privado, cifrado y versionado de la plataforma. Mejora futura: los atributos *write-only* (`password_wo`, Terraform ≥ 1.11), con los que no se guarda en el estado.
+- **Dependencia nueva:** provider `hashicorp/random ~> 3.6` (en `DEPENDENCIAS.txt`).
+- **Verificación:** `terraform fmt` sin cambios y `terraform validate` correcto en las cuatro plantillas y en `platform/` (aws 5.100.0 y random 3.9.1, con `init -backend=false`; no se creó nada). Pruebas: `ng test` → 58 y `./mvnw test` → 83, en verde. **Pendiente:** la prueba en AWS real, que depende de L-02 y L-03.
+
+## D-43 · Plantilla PostgreSQL independiente, sin repositorio
+
+- **Fecha:** 2026-11-30.
+- **Contexto:** además de la opción de las plantillas con Spring Boot (D-42), los autores quieren una plantilla que cree solo la base de datos. Plantea dos problemas: no hay ninguna app de ReleEasy en su VPC que la use, y no hay código que compilar, pero todo el flujo (alta, releases, webhook, redespliegue) suponía un repositorio.
+- **Decisión (elegida por los autores entre las alternativas):**
+  - **Acceso por IP pública con lista blanca.** La instancia de RDS va en las subredes públicas con `publicly_accessible = true`, pero su security group solo acepta el 5432 desde `db_allowed_cidr` (una IPv4 con prefijo de /8 a /32; se rechaza `0.0.0.0/0`). El TLS es obligatorio (`rds.force_ssl`) y la contraseña tiene 32 caracteres. Se descartaron la base de datos privada con túnel de SSM (más segura, pero exige al cliente la AWS CLI y el plugin de Session Manager) y la base de datos solo privada (hoy nadie podría usarla).
+  - **Sin repositorio.** Una plantilla "necesita repositorio" si tiene capa `frontend` o `backend` (`needsRepository` en el portal y en `TemplateCatalog`). La plantilla `postgresql` tiene `layers: ['database']`:
+    - **Portal:** oculta el repositorio, la rama y el uso estimado, y no exige GitHub conectado. Las vistas muestran "Sin repositorio" y los releases sin commit, con "—".
+    - **API:** guarda la app con `repository` y `branch` a `null` y lanza `ReleaseLauncher.launchInfrastructure`, un release con `commitSha = null`. "Redesplegar" vuelve a aplicar la infraestructura con la misma regla que la D-36: solo si el último release falló.
+    - **Step Functions:** un estado `Choice` inicial (`HasSourceCode`) salta el Build si `$.repository` es nulo. En la entrada, `commitSha` vale `"none"`, porque CodeBuild no admite variables nulas.
+  - **Terraform** (`templates/postgresql`): `network` con la nueva variable `enable_nat = false` (sin instancias no hace falta NAT, unos 35 USD/mes menos), el módulo `database` y un topic SNS propio para las alarmas (`db_alarms`). La salida `url` es la cadena de conexión sin contraseña (`postgresql://releasy@host:5432/app?sslmode=require`); la contraseña está en Secrets Manager de la cuenta del cliente.
+  - **Coste:** solo las líneas de la base de datos, sin NAT ni instancias.
+- **Riesgo asumido:** la base de datos es alcanzable desde Internet en el rango autorizado. Mitigación: lista blanca obligatoria, TLS, contraseña larga y logs en CloudWatch. Mejora futura: acceso privado con SSM o desde otras apps de la misma cuenta.
+- **Verificación:** `ng test` → 62 y `./mvnw test` → 87, en verde; `terraform validate` correcto en `templates/postgresql` y en `platform/` (con el estado `Choice`). Pendiente: la prueba real. La plantilla debe estar en la rama `develop` del repo público antes de usarla, porque el deploy clona las plantillas de ahí (D-34).
+
+
+## D-44 · Revisión de seguridad y plantillas con backend desplegables
+
+- **Fecha:** 2026-11-30.
+- **Contexto:** solo `angular-static` se había desplegado de verdad (D-39). Al revisar las plantillas con backend y el pipeline aparecieron fallos que impedían desplegarlas y varios problemas de seguridad. Los autores piden que las tres plantillas restantes (`springboot-api`, `angular-springboot` y `postgresql`) queden funcionales y que se revise la seguridad.
+- **Fallos que impedían desplegar el backend (corregidos):**
+  1. **Orden de ECR (L-02):** el build subía la imagen antes de que Terraform creara el repositorio. Ahora el build lo crea si no existe (con las credenciales del cliente) y las plantillas lo adoptan con un bloque `import` (Terraform ≥ 1.5; si ya está en el estado, no hace nada). Terraform sigue gestionándolo (también en el `destroy`) y añade una política de ciclo de vida (últimas 20 imágenes). Ya no se publica la etiqueta `latest`.
+  2. **CloudFront → ALB (L-03):** el origen era `https-only` y el ALB solo escucha HTTP. Ahora es `http-only` y CloudFront añade la cabecera `X-Releasy-Origin-Verify` con un secreto aleatorio (`random_password`, sin caracteres especiales porque `*` y `?` son comodines en el ALB).
+  3. **El ASG usaba `version = "$Latest"`:** Terraform no veía cambios y un commit nuevo nunca renovaba las instancias. Ahora apunta a `latest_version`, que cambia con cada imagen y dispara el *instance refresh*.
+  4. **AMI:** el filtro `al2023-ami-*-x86_64` también encaja con la variante *minimal*, que no trae la AWS CLI que el user-data usa con ECR. Ahora es `al2023-ami-2023.*-x86_64`.
+  5. **Nombres de ALB y target group:** `substr(prefijo, 0, 32)` podía acabar en guion (nombre inválido) o coincidir entre dos apps del mismo cliente. Ahora se usa un prefijo recortado más un hash corto del nombre completo.
+  6. **Arranque de las instancias:** el *grace period* pasa de 120 a 300 s (instalar Docker, descargar la imagen y arrancar Spring Boot); Docker crea el grupo de logs si aún no existe.
+  7. **Estado en modo real (D-40, puntos 2 y 3):** la máquina de estados escribe ahora todas las transiciones: `MarkRunning` al empezar, `SaveAppUrl` y `MarkSucceeded` al terminar (la URL real sustituye a la provisional de la app) y `MarkFailed` ante cualquier fallo, también antes de CodeBuild. Los releases ya no se quedan en `PENDING`. `MarkFailed` solo escribe si el release sigue en `PENDING` o `RUNNING`. CodeBuild exporta `DIST_SHA256` y `APP_URL` (`exported-variables`) y ya no escribe en DynamoDB.
+  8. **Bloqueo del estado (D-40, punto 4):** `use_lockfile=true` en el backend S3.
+  9. **Repos privados (L-05):** no había token. Ahora la API pide a GitHub, en cada release, un token de instalación de **solo lectura del contenido y limitado al repositorio de la app** (válido una hora; `GithubGateway.repositoryReadToken`) y lo pasa en la entrada de Step Functions. Si GitHub no lo da, el release sigue sin token: un repo público se clona igual. `DeploymentRequest.toString()` lo oculta. Alternativa descartada: guardar la clave privada de la GitHub App en Secrets Manager para que CodeBuild generase el token, porque un build comprometido podría leer entonces los repos de **todos** los clientes.
+  10. **Dominio propio (D-40, punto 8):** el catálogo pide el ARN del certificado de ACM (en `us-east-1`, validado en el portal, en la API y en Terraform).
+- **Seguridad (corregido):**
+  1. **El código del cliente se ejecutaba con las credenciales de la plataforma** (el más grave). `npm ci`, `mvnw verify` y su Dockerfile corrían en CodeBuild con un rol que podía leer los estados de Terraform de todos los clientes, contraseñas de RDS incluidas. Ahora:
+     - se compila dentro de contenedores Docker a los que no llegan las credenciales del proyecto (imágenes de la galería pública de ECR, que además evita el límite de descargas de Docker Hub);
+     - build y deploy tienen **roles separados**. El de build solo puede subir a `artifacts/*` y asumir `ReleEasyDeployRole` (con External ID); solo el deploy, que no ejecuta código del cliente, accede a `tenants/*`;
+     - el deploy comprueba que el SHA-256 del dist coincide con el que exportó el build;
+     - se borran los enlaces simbólicos del dist y `s3 sync` usa `--no-follow-symlinks`. Así un enlace no puede publicar archivos de la máquina de deploy.
+  2. **API en claro:** en `springboot-api` con `api_exposure = alb`, el ALB era público por HTTP. Ahora se le pone delante una distribución de CloudFront (`modules/backend/cdn.tf`): HTTPS con el certificado por defecto, `https-only` y sin caché. El ALB solo admite la lista de prefijos `com.amazonaws.global.cloudfront.origin-facing` y responde 403 sin la cabecera secreta. Con `api_gateway`, el security group del ALB solo se admite a sí mismo (el VPC Link), en vez de `0.0.0.0/0`.
+  3. **Inyección en el user-data:** `env_vars` se insertaba como `-e K=V` sin comillas en un script que corre como root. Ahora viaja como JSON en base64 y `jq` lo escribe en un env-file (`/etc/releasy/app.env`, 600).
+  4. **Instancias:** IMDSv2 obligatorio (salto 2 para el contenedor), disco raíz gp3 cifrado y `drop_invalid_header_fields` en el ALB. El Dockerfile por defecto no se ejecuta como root.
+  5. **Cadena de suministro del pipeline:** el binario de Terraform se comprueba contra su SHA-256 oficial (fijado en el buildspec) y la entrada (`COMMIT_SHA`, `REPOSITORY`, `TEMPLATE_ID`…) se valida antes de usarla. El token de GitHub va en una cabecera de una sola orden, no en la URL del remoto ni en `.git/config`. Cada bloque del buildspec usa `set -eo pipefail`: antes, un fallo intermedio en un bloque multilínea no paraba el build.
+  6. **Rol del cliente:** sin `route53:*` ni `acm:*` sobre `*` (las plantillas no crean ni DNS ni certificados); ACM queda en solo lectura. Las políticas ocupan 6.601 de 10.240 caracteres. **Los clientes ya conectados deben actualizar el stack.**
+  7. **Plataforma:**
+     - las políticas de confianza de CodeBuild y Step Functions exigen `aws:SourceAccount`;
+     - el bucket de estado deniega las peticiones sin TLS;
+     - `artifacts/` caduca a los 14 días y las versiones antiguas de los estados a los 90;
+     - los proyectos de CodeBuild tienen tiempo máximo: 30 minutos el build y 60 el deploy.
+  8. **CloudFront:** política gestionada `SecurityHeadersPolicy` (HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy`) en el front y en la API, y regla de límite por IP en el WAF (2000 peticiones en 5 minutos), que el catálogo ya anunciaba.
+- **Una sola copia de la máquina de estados:** `platform/stepfunctions.tf` carga `pipelines/state-machine.asl.json` con `templatefile`; antes eran dos copias que había que mantener a mano.
+- **Riesgos asumidos:**
+  - el tramo CloudFront → ALB va por HTTP dentro de la red de AWS. Para cifrarlo hace falta un dominio con certificado en el ALB;
+  - un build comprometido aún podría sobrescribir el dist de otro release, pero el deploy lo rechaza por la huella;
+  - el token de GitHub aparece en el historial de Step Functions y de CodeBuild. Solo lo ven los operadores de la plataforma, es de solo lectura de un repositorio y caduca en una hora;
+  - las pruebas del backend no tienen Docker (Testcontainers no funciona en el build);
+  - el deploy clona las plantillas de una rama y no se versionan los lockfiles de los providers.
+- **Corrección:** las cifras de pruebas de la API anotadas en D-42 y D-43 (83 y 87) sumaban informes antiguos de `target/surefire-reports`. Con el directorio limpio, antes de esta decisión eran 76.
+- **Verificación:**
+  - `terraform fmt` sin cambios y `terraform validate` correcto en las cuatro plantillas y en `platform/`;
+  - la máquina de estados se renderiza con `templatefile` y es JSON válido;
+  - los buildspec son YAML válido y el bloque con el Dockerfile por defecto pasa `bash -n`;
+  - `ng test` → 63 y `./mvnw test` → 79, en verde.
+- **Pendiente (con confirmación de los autores):**
+  - `terraform apply` de `platform/`: roles nuevos y máquina de estados;
+  - actualizar el stack del rol del cliente;
+  - subir las plantillas a `develop`;
+  - prueba real de `springboot-api`, `angular-springboot` y `postgresql`.

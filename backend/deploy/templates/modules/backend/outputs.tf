@@ -19,6 +19,30 @@ output "autoscaling_group_name" {
 }
 
 output "api_url" {
-  description = "URL publica de la API: la de API Gateway si esta activo, o la del ALB."
-  value       = local.use_api_gw ? aws_apigatewayv2_stage.app[0].invoke_url : "http://${aws_lb.app.dns_name}"
+  description = "URL publica (HTTPS) de la API: la de API Gateway o la de la distribucion de CloudFront. Vacia si la distribucion la crea otro modulo."
+  value = (
+    local.use_api_gw ? aws_apigatewayv2_stage.app[0].invoke_url :
+    var.create_api_distribution ? "https://${aws_cloudfront_distribution.api[0].domain_name}" : ""
+  )
+}
+
+output "api_distribution_id" {
+  description = "ID de la distribucion de CloudFront de la API (vacio si no la crea este modulo)."
+  value       = var.create_api_distribution && local.via_cloudfront ? aws_cloudfront_distribution.api[0].id : ""
+}
+
+output "origin_header_name" {
+  description = "Cabecera que CloudFront debe enviar al ALB."
+  value       = local.origin_header_name
+}
+
+output "origin_header_value" {
+  description = "Valor secreto de la cabecera que el ALB exige (vacio en modo api_gateway)."
+  value       = local.via_cloudfront ? random_password.origin[0].result : ""
+  sensitive   = true
+}
+
+output "instance_security_group_id" {
+  description = "Security group de las instancias; la base de datos solo acepta conexiones desde el."
+  value       = aws_security_group.instance.id
 }

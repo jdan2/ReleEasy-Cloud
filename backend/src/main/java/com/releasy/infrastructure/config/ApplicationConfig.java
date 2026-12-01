@@ -87,8 +87,8 @@ public class ApplicationConfig {
 
     @Bean
     ReleaseLauncher releaseLauncher(ReleaseRepository releases, ReleaseService releaseService,
-                                    DeploymentOrchestrator orchestrator, Clock clock) {
-        return new ReleaseLauncher(releases, releaseService, orchestrator, clock);
+                                    DeploymentOrchestrator orchestrator, GithubGateway github, Clock clock) {
+        return new ReleaseLauncher(releases, releaseService, orchestrator, github, clock);
     }
 
     @Bean

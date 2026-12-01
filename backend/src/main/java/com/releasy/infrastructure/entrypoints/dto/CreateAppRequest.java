@@ -9,13 +9,14 @@ import java.util.Map;
 /**
  * Alta de una aplicación ({@code POST /api/me/apps}). Aquí solo se comprueba que vienen los campos; el
  * formato del nombre, el repositorio, la rama y las opciones los valida {@code AppService} con las
- * mismas reglas y mensajes que el portal.
+ * mismas reglas y mensajes que el portal. Repositorio y rama son opcionales porque las plantillas sin
+ * código no los usan (D-43); si la plantilla compila código, {@code AppService} los exige.
  */
 public record CreateAppRequest(
         @NotBlank String name,
         @NotBlank String templateId,
-        @NotBlank String repository,
-        @NotBlank String branch,
+        String repository,
+        String branch,
         @NotNull Map<String, Object> options,
         Map<String, Object> usage) {
 

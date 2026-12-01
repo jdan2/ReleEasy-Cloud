@@ -8,6 +8,13 @@ locals {
   # El front se sirve en el dominio propio si se configuro; si no, en el de CloudFront.
   aliases = var.custom_domain && var.domain_name != "" ? [var.domain_name] : []
   has_api = var.api_origin_domain != ""
+
+  # Politicas gestionadas de CloudFront (IDs fijos publicados por AWS).
+  cache_policy_optimized         = "658327ea-f89d-4fab-a63d-7e88639e58f6" # CachingOptimized
+  cache_policy_disabled          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # CachingDisabled
+  origin_request_all_except_host = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # AllViewerExceptHostHeader
+  # HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy y X-XSS-Protection.
+  response_headers_security = "67f7725c-6f97-4210-82d7-5512b31e9d03" # SecurityHeadersPolicy
 }
 
 # --- Bucket de contenido estatico (privado y cifrado) ---
@@ -62,6 +69,26 @@ resource "aws_wafv2_web_acl" "site" {
     allow {}
   }
 
+  # Limite por IP: bloquea una IP que supere var.waf_rate_limit peticiones en 5 minutos.
+  rule {
+    name     = "RateLimitPerIp"
+    priority = 0
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = var.waf_rate_limit
+        aggregate_key_type = "IP"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.bucket_name}-rate"
+      sampled_requests_enabled   = true
+    }
+  }
+
   rule {
     name     = "AWSManagedRulesCommonRuleSet"
     priority = 1
@@ -105,7 +132,10 @@ resource "aws_cloudfront_distribution" "site" {
     origin_access_control_id = aws_cloudfront_origin_access_control.site.id
   }
 
-  # Origen opcional: el backend, para enrutar /api/* (plantilla combinada).
+  # Origen opcional: el ALB del backend, para enrutar /api/* (plantilla combinada).
+  # El ALB no tiene certificado (no hay dominio propio), asi que CloudFront le habla por
+  # HTTP y anade la cabecera secreta que el ALB exige; el ALB solo admite las IP de
+  # CloudFront. El navegador siempre usa HTTPS (D-44).
   dynamic "origin" {
     for_each = local.has_api ? [1] : []
     content {
@@ -114,20 +144,24 @@ resource "aws_cloudfront_distribution" "site" {
       custom_origin_config {
         http_port              = 80
         https_port             = 443
-        origin_protocol_policy = "https-only"
+        origin_protocol_policy = "http-only"
         origin_ssl_protocols   = ["TLSv1.2"]
+      }
+      custom_header {
+        name  = var.api_origin_header_name
+        value = var.api_origin_header_value
       }
     }
   }
 
   default_cache_behavior {
-    target_origin_id       = "s3-${local.bucket_name}"
-    viewer_protocol_policy = "redirect-to-https"
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    compress               = true
-    # CachingOptimized (politica gestionada de AWS).
-    cache_policy_id = "658327ea-f89d-4fab-a63d-7e88639e58f6"
+    target_origin_id           = "s3-${local.bucket_name}"
+    viewer_protocol_policy     = "redirect-to-https"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    cache_policy_id            = local.cache_policy_optimized
+    response_headers_policy_id = local.response_headers_security
   }
 
   # Comportamiento para /api/* hacia el backend, sin cache.
@@ -139,9 +173,11 @@ resource "aws_cloudfront_distribution" "site" {
       viewer_protocol_policy = "redirect-to-https"
       allowed_methods        = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
       cached_methods         = ["GET", "HEAD"]
-      # CachingDisabled y AllViewerExceptHostHeader (politicas gestionadas de AWS).
-      cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
-      origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      compress               = true
+      # Sin cache, reenviando cabeceras, cookies y query string (salvo Host).
+      cache_policy_id            = local.cache_policy_disabled
+      origin_request_policy_id   = local.origin_request_all_except_host
+      response_headers_policy_id = local.response_headers_security
     }
   }
 

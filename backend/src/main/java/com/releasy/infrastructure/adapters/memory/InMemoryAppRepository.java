@@ -33,6 +33,6 @@ public class InMemoryAppRepository implements AppRepository {
 
     @Override
     public List<App> findByRepository(String repository) {
-        return apps.values().stream().filter(a -> a.repository().equals(repository)).toList();
+        return apps.values().stream().filter(a -> repository.equals(a.repository())).toList();
     }
 }

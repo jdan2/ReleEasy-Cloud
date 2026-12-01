@@ -124,7 +124,7 @@ variable "detailed_monitoring" {
   default = false
 }
 
-variable "enable_xray" {
+variable "xray_tracing" {
   type    = bool
   default = false
 }
@@ -138,4 +138,31 @@ variable "env_vars" {
 variable "notification_email" {
   type    = string
   default = ""
+}
+
+# --- Opciones del catalogo (grupo database, D-42) ---
+variable "database" {
+  description = "Si es true, crea una base de datos PostgreSQL (RDS) a la que solo llega el backend."
+  type        = bool
+  default     = false
+}
+
+variable "db_instance_class" {
+  type    = string
+  default = "db.t4g.micro"
+}
+
+variable "db_storage_gb" {
+  type    = number
+  default = 20
+}
+
+variable "db_multi_az" {
+  type    = bool
+  default = false
+}
+
+variable "db_backup_retention_days" {
+  type    = number
+  default = 7
 }

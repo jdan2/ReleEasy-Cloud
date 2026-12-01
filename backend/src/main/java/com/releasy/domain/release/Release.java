@@ -10,7 +10,8 @@ import java.time.Instant;
  *
  * @param id            identificador ordenable por fecha ({@code r-yyyyMMddHHmmssSSS-xxxxxx}); también
  *                      es el nombre de la ejecución de Step Functions
- * @param commitSha     SHA del commit desplegado
+ * @param commitSha     SHA del commit desplegado; {@code null} si el release solo aplica la
+ *                      infraestructura de una plantilla sin código (D-43)
  * @param commitMessage primera línea del mensaje del commit
  * @param url           URL pública resultante (cuando termina bien)
  * @param errorMessage  motivo del fallo (cuando falla)

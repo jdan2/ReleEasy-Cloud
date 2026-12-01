@@ -102,7 +102,7 @@ export interface GithubRepository {
 // ---------- Aplicaciones y releases ----------
 
 export type ReleaseStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
-export type TemplateId = 'angular-static' | 'springboot-api' | 'angular-springboot';
+export type TemplateId = 'angular-static' | 'springboot-api' | 'angular-springboot' | 'postgresql';
 
 /** Valor de una opción de plantilla (interruptor, número, texto o pares clave-valor). */
 export type OptionValue = boolean | number | string | Record<string, string>;
@@ -115,8 +115,9 @@ export interface App {
   tenantId: string;
   name: string;
   templateId: TemplateId;
-  repository: string;
-  branch: string;
+  /** `null` en las plantillas sin código (postgresql, D-43). */
+  repository: string | null;
+  branch: string | null;
   options: AppOptions;
   usage: UsageEstimate;
   url: string;
@@ -127,8 +128,9 @@ export interface App {
 export interface CreateAppRequest {
   name: string;
   templateId: TemplateId;
-  repository: string;
-  branch: string;
+  /** `null` en las plantillas sin código (postgresql, D-43). */
+  repository: string | null;
+  branch: string | null;
   options: AppOptions;
   usage: UsageEstimate;
 }
@@ -136,7 +138,8 @@ export interface CreateAppRequest {
 export interface Release {
   id: string;
   appId: string;
-  commitSha: string;
+  /** `null` en las plantillas sin código: el release solo aplica la infraestructura (D-43). */
+  commitSha: string | null;
   commitMessage: string | null;
   status: ReleaseStatus;
   url: string | null;

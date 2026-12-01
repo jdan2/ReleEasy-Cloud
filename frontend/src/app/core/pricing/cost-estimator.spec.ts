@@ -67,10 +67,11 @@ describe('estimateMonthlyCost', () => {
     const alb = estimate(spring, { api_exposure: 'alb' }, { apiRequestsPerMonth: 1_000_000 });
     const gateway = estimate(spring, { api_exposure: 'api_gateway' }, { apiRequestsPerMonth: 1_000_000 });
 
-    expect(services(alb)).toContain('Application Load Balancer');
+    expect(services(alb)).toEqual(expect.arrayContaining(['Application Load Balancer', 'CloudFront (HTTPS de la API)']));
     expect(services(alb)).not.toContain('API Gateway');
     expect(services(gateway)).toEqual(expect.arrayContaining(['Application Load Balancer', 'API Gateway']));
-    expect(gateway.awsMonthlyUsd).toBeCloseTo(alb.awsMonthlyUsd + AWS_PRICES.apiGateway.perMillionHttpApiRequests, 1);
+    expect(services(gateway)).not.toContain('CloudFront (HTTPS de la API)');
+    expect(gateway.lines.find((l) => l.service === 'API Gateway')!.monthlyUsd).toBeCloseTo(AWS_PRICES.apiGateway.perMillionHttpApiRequests, 2);
   });
 
   it('X-Ray escala con el uso y la monitorización detallada con las instancias', () => {
@@ -80,10 +81,17 @@ describe('estimateMonthlyCost', () => {
     expect(e.lines.find((l) => l.service === 'Monitorización detallada')!.monthlyUsd).toBeCloseTo(2 * 7 * AWS_PRICES.cloudWatch.perCustomMetric, 2);
   });
 
-  it('Spring Boot sin CloudFront cobra la transferencia de datos hacia internet', () => {
-    const e = estimate(spring, {}, { apiRequestsPerMonth: 1_048_576, responseSizeKb: 10 });
+  it('Spring Boot con API Gateway cobra la transferencia de datos hacia internet', () => {
+    const e = estimate(spring, { api_exposure: 'api_gateway' }, { apiRequestsPerMonth: 1_048_576, responseSizeKb: 10 });
     // 1.048.576 respuestas × 10 KB = 10 GB
     expect(e.lines.find((l) => l.service === 'Transferencia de datos')!.monthlyUsd).toBeCloseTo(10 * AWS_PRICES.dataTransfer.perGbOutToInternet, 2);
+  });
+
+  it('Spring Boot con balanceador sirve la API por CloudFront (HTTPS)', () => {
+    const e = estimate(spring, { api_exposure: 'alb' }, { apiRequestsPerMonth: 1_048_576, responseSizeKb: 10 });
+
+    expect(services(e)).toContain('CloudFront (HTTPS de la API)');
+    expect(services(e)).not.toContain('Transferencia de datos');
   });
 
   it('Angular + Spring Boot sirve la API a través de CloudFront', () => {
@@ -91,5 +99,36 @@ describe('estimateMonthlyCost', () => {
 
     expect(services(e)).toEqual(expect.arrayContaining(['CloudFront', 'S3', 'EC2 Auto Scaling', 'CloudFront (/api/*)']));
     expect(services(e)).not.toContain('Transferencia de datos');
+  });
+
+  it('sin base de datos no aparece RDS; con ella se suman instancia, almacenamiento y secreto', () => {
+    const sin = estimate(spring);
+    const con = estimate(spring, { database: true, db_instance_class: 'db.t4g.micro', db_storage_gb: 20, backend_alarms: false });
+
+    expect(services(sin)).not.toContain('RDS PostgreSQL');
+    expect(services(con)).toEqual(expect.arrayContaining(['RDS PostgreSQL', 'Copias de seguridad de RDS', 'Secrets Manager']));
+    expect(con.lines.find((l) => l.service === 'RDS PostgreSQL')!.monthlyUsd).toBeCloseTo(
+      AWS_PRICES.rds.perHour['db.t4g.micro'] * HOURS_PER_MONTH + 20 * AWS_PRICES.rds.gp3PerGbMonth,
+      2,
+    );
+  });
+
+  it('Multi-AZ duplica el coste de la instancia y del almacenamiento de RDS', () => {
+    const rds = (multiAz: boolean) =>
+      estimate(fullstack, { database: true, db_multi_az: multiAz }).lines.find((l) => l.service === 'RDS PostgreSQL')!.monthlyUsd;
+
+    expect(rds(true)).toBeCloseTo(2 * rds(false), 2);
+  });
+
+  it('PostgreSQL independiente: solo la base de datos, sin NAT ni instancias', () => {
+    const postgres = findTemplate('postgresql')!;
+    const e = estimate(postgres, { db_allowed_cidr: '203.0.113.10/32', db_alarms: true });
+
+    expect(services(e)).toEqual(
+      expect.arrayContaining(['RDS PostgreSQL', 'Secrets Manager', 'CloudWatch Logs (PostgreSQL)', 'CloudWatch Alarms']),
+    );
+    expect(services(e)).not.toContain('NAT Gateway');
+    expect(services(e)).not.toContain('EC2 Auto Scaling');
+    expect(e.awsMaxMonthlyUsd).toBe(e.awsMonthlyUsd);
   });
 });

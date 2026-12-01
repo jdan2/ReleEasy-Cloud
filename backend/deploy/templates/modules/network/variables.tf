@@ -35,6 +35,12 @@ variable "single_nat_gateway" {
   default     = true
 }
 
+variable "enable_nat" {
+  description = "Si es false, no se crea NAT Gateway: las subredes privadas no salen a internet. Lo usa la plantilla postgresql, que no tiene instancias (D-43)."
+  type        = bool
+  default     = true
+}
+
 variable "tags" {
   description = "Etiquetas comunes."
   type        = map(string)

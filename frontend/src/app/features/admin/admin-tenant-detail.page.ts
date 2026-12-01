@@ -73,7 +73,7 @@ import { StatusBadge } from '../../shared/status-badge';
                     <tr>
                       <td><a class="link" [routerLink]="['/admin/apps', app.id]">{{ app.name }}</a></td>
                       <td>{{ templateName(app.templateId) }}</td>
-                      <td class="font-mono text-xs">{{ app.repository }} · {{ app.branch }}</td>
+                      <td class="font-mono text-xs">{{ app.repository ? app.repository + ' · ' + app.branch : 'Sin repositorio' }}</td>
                       <td class="tabular-nums">{{ monthly(app) | currency: 'USD' : 'symbol' : '1.0-0' }}/mes</td>
                     </tr>
                   }

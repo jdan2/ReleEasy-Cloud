@@ -1,11 +1,16 @@
-import { TEMPLATES, defaultOptions, describeOptions, findTemplate, isVisible, validateOptions } from './template-catalog';
+import { AppOptions } from '../api/models';
+import { TEMPLATES, defaultOptions, describeOptions, findTemplate, isVisible, needsRepository, validateOptions } from './template-catalog';
 
 const spring = findTemplate('springboot-api')!;
 const angular = findTemplate('angular-static')!;
 
 describe('Catálogo de plantillas', () => {
-  it('ofrece Angular, Spring Boot y Angular + Spring Boot', () => {
-    expect(TEMPLATES.map((t) => t.id)).toEqual(['angular-static', 'springboot-api', 'angular-springboot']);
+  it('ofrece Angular, Spring Boot, Angular + Spring Boot y PostgreSQL', () => {
+    expect(TEMPLATES.map((t) => t.id)).toEqual(['angular-static', 'springboot-api', 'angular-springboot', 'postgresql']);
+  });
+
+  it('solo las plantillas que compilan código necesitan repositorio', () => {
+    expect(TEMPLATES.filter((t) => !needsRepository(t)).map((t) => t.id)).toEqual(['postgresql']);
   });
 
   it('las claves de opción no se repiten dentro de una plantilla', () => {
@@ -15,11 +20,24 @@ describe('Catálogo de plantillas', () => {
     }
   });
 
-  it('las opciones por defecto son válidas salvo el email de las alarmas activadas', () => {
+  it('las opciones por defecto son válidas salvo el email de las alarmas activadas y la IP autorizada', () => {
     for (const template of TEMPLATES) {
-      const options = { ...defaultOptions(template), notification_email: 'ops@acme.es' };
+      const options: AppOptions = { ...defaultOptions(template), notification_email: 'ops@acme.es' };
+      if (template.id === 'postgresql') {
+        expect(validateOptions(template, options)).toEqual(['IP o rango autorizado: es obligatorio.']);
+        options['db_allowed_cidr'] = '203.0.113.10/32';
+      }
       expect(validateOptions(template, options), template.id).toEqual([]);
     }
+  });
+
+  it('PostgreSQL: la IP autorizada debe ser una IPv4 con prefijo de /8 a /32', () => {
+    const postgres = findTemplate('postgresql')!;
+    const base = { ...defaultOptions(postgres), db_alarms: false };
+    for (const bad of ['0.0.0.0/0', '10.0.0.0/7', '203.0.113.10', '300.1.1.1/32']) {
+      expect(validateOptions(postgres, { ...base, db_allowed_cidr: bad }).join(), bad).toContain('IPv4');
+    }
+    expect(validateOptions(postgres, { ...base, db_allowed_cidr: '203.0.113.0/24' })).toEqual([]);
   });
 
   it('exige email si hay alarmas activadas', () => {
@@ -32,7 +50,10 @@ describe('Catálogo de plantillas', () => {
     expect(validateOptions(angular, { ...base, custom_domain: false, domain_name: '' })).toEqual([]);
     expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: '' }).join()).toContain('obligatorio');
     expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: 'No Valido' }).join()).toContain('dominio válido');
-    expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: 'www.acme.es' })).toEqual([]);
+    expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: 'www.acme.es' }).join()).toContain('Certificado de ACM');
+    const cert = 'arn:aws:acm:us-east-1:123456789012:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: 'www.acme.es', acm_certificate_arn: cert.replace('us-east-1', 'eu-west-1') }).join()).toContain('us-east-1');
+    expect(validateOptions(angular, { ...base, custom_domain: true, domain_name: 'www.acme.es', acm_certificate_arn: cert })).toEqual([]);
   });
 
   it('valida rangos numéricos, mínimo ≤ máximo y nombres de variables', () => {
@@ -41,6 +62,18 @@ describe('Catálogo de plantillas', () => {
     expect(validateOptions(spring, { ...base, min_instances: 3, max_instances: 2 }).join()).toContain('no puede ser menor');
     expect(validateOptions(spring, { ...base, env_vars: { 'mal-nombre': 'x' } }).join()).toContain('mal-nombre');
     expect(validateOptions(spring, { ...base, env_vars: { RELEASY_TOKEN: 'x' } }).join()).toContain('reservado');
+  });
+
+  it('valida la base de datos solo si está activada y rechaza valores fuera del catálogo', () => {
+    const base = { ...defaultOptions(spring), backend_alarms: false, db_storage_gb: 5, db_instance_class: 'db.r6g.16xlarge' };
+    expect(validateOptions(spring, base)).toEqual([]);
+    expect(validateOptions(spring, { ...base, database: true })).toEqual([
+      'Tamaño de la base de datos: elige una de las opciones disponibles.',
+      'Almacenamiento: debe estar entre 20 y 1000.',
+    ]);
+    expect(validateOptions(spring, { ...defaultOptions(spring), backend_alarms: false, instance_type: 'p5.48xlarge' })).toEqual([
+      'Tipo de instancia: elige una de las opciones disponibles.',
+    ]);
   });
 
   it('muestra los campos dependientes solo cuando se cumple su condición', () => {

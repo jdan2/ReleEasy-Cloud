@@ -3,7 +3,8 @@ import { OptionField, OptionGroup, Template, UsageField, UsagePreset, VisibleWhe
 
 /*
  * Catálogo de plantillas. Cada grupo de opciones corresponde a componentes opcionales de AWS que
- * activa el módulo Terraform de la plantilla. La base de datos queda fuera de momento (D-19).
+ * activa el módulo Terraform de la plantilla. Las claves de los campos son también los nombres de
+ * las variables de Terraform: el pipeline pasa las opciones tal cual (D-41).
  */
 
 // ---------- Grupos de opciones del front (S3 + CloudFront) ----------
@@ -54,7 +55,7 @@ const FRONT_DOMAIN: OptionGroup = {
       type: 'toggle',
       key: 'custom_domain',
       label: 'Dominio propio',
-      help: 'Zona DNS en Route 53 y certificado TLS gratuito de ACM.',
+      help: 'Necesitas un certificado TLS de ACM (gratuito) para ese dominio. Al terminar, crea en tu DNS un CNAME del dominio hacia la URL de CloudFront.',
       default: false,
     },
     {
@@ -64,6 +65,18 @@ const FRONT_DOMAIN: OptionGroup = {
       placeholder: 'www.mitienda.es',
       pattern: '^([a-z0-9-]+\\.)+[a-z]{2,}$',
       patternMessage: 'Introduce un dominio válido en minúsculas (p. ej. www.mitienda.es).',
+      required: true,
+      default: '',
+      visibleWhen: { key: 'custom_domain', equals: true },
+    },
+    {
+      type: 'text',
+      key: 'acm_certificate_arn',
+      label: 'Certificado de ACM (ARN)',
+      help: 'Créalo en tu cuenta en la región us-east-1 (CloudFront solo usa certificados de esa región) y valídalo antes de desplegar.',
+      placeholder: 'arn:aws:acm:us-east-1:123456789012:certificate/…',
+      pattern: '^arn:aws:acm:us-east-1:\\d{12}:certificate/[0-9a-f-]{36}$',
+      patternMessage: 'Introduce el ARN de un certificado de ACM de la región us-east-1.',
       required: true,
       default: '',
       visibleWhen: { key: 'custom_domain', equals: true },
@@ -82,10 +95,10 @@ const BACK_EXPOSURE: OptionGroup = {
       type: 'select',
       key: 'api_exposure',
       label: 'Punto de entrada',
-      help: 'API Gateway se coloca delante del balanceador (que pasa a ser interno) y añade límite de peticiones y métricas por ruta.',
+      help: 'Con el balanceador, CloudFront le da HTTPS y es el único que puede llamarlo. API Gateway se coloca delante del balanceador (que pasa a ser interno) y añade límite de peticiones y métricas por ruta.',
       default: 'alb',
       choices: [
-        { value: 'alb', label: 'Balanceador de carga (ALB)' },
+        { value: 'alb', label: 'Balanceador de carga (ALB) con HTTPS de CloudFront' },
         { value: 'api_gateway', label: 'API Gateway (HTTP API)' },
       ],
     },
@@ -182,6 +195,135 @@ const BACK_ENV: OptionGroup = {
   fields: [{ type: 'keyvalue', key: 'env_vars', label: 'Variables', default: {} }],
 };
 
+// ---------- Base de datos opcional del backend (RDS PostgreSQL, D-42) ----------
+
+const DB_SHOWN: VisibleWhen = { key: 'database', equals: true };
+
+/** Tamaño, disponibilidad y copias de la base de datos. En las plantillas con backend dependen del interruptor. */
+function databaseSizingFields(shown?: VisibleWhen): OptionField[] {
+  const when = shown ? { visibleWhen: shown } : {};
+  return [
+    {
+      type: 'select',
+      key: 'db_instance_class',
+      label: 'Tamaño de la base de datos',
+      default: 'db.t4g.micro',
+      choices: [
+        { value: 'db.t4g.micro', label: 'db.t4g.micro · 2 vCPU · 1 GB (pruebas y apps pequeñas)' },
+        { value: 'db.t4g.small', label: 'db.t4g.small · 2 vCPU · 2 GB (recomendado)' },
+        { value: 'db.t4g.medium', label: 'db.t4g.medium · 2 vCPU · 4 GB' },
+      ],
+      ...when,
+    },
+    {
+      type: 'number',
+      key: 'db_storage_gb',
+      label: 'Almacenamiento',
+      help: 'Si se llena, AWS lo amplía solo hasta el doble.',
+      unit: 'GB',
+      default: 20,
+      min: 20,
+      max: 1000,
+      ...when,
+    },
+    {
+      type: 'toggle',
+      key: 'db_multi_az',
+      label: 'Alta disponibilidad (Multi-AZ)',
+      help: 'Una réplica en espera en otra zona toma el relevo si falla la principal. Duplica el coste.',
+      default: false,
+      ...when,
+    },
+    {
+      type: 'select',
+      key: 'db_backup_retention_days',
+      label: 'Copias de seguridad',
+      help: 'Permiten recuperar la base de datos en cualquier momento de ese periodo.',
+      default: '7',
+      choices: [
+        { value: '1', label: '1 día' },
+        { value: '7', label: '7 días' },
+        { value: '14', label: '14 días' },
+        { value: '35', label: '35 días' },
+      ],
+      ...when,
+    },
+  ];
+}
+
+const DATABASE: OptionGroup = {
+  id: 'database',
+  title: 'Base de datos',
+  description: 'PostgreSQL gestionado por AWS, al que solo puede conectarse tu backend.',
+  fields: [
+    {
+      type: 'toggle',
+      key: 'database',
+      label: 'Base de datos PostgreSQL (Amazon RDS)',
+      help:
+        'Cifrada, con copias de seguridad automáticas. Tu backend recibe la conexión en SPRING_DATASOURCE_URL, ' +
+        '_USERNAME y _PASSWORD; la contraseña se guarda en AWS Secrets Manager. Usa Flyway o Liquibase para crear las tablas.',
+      default: false,
+    },
+    ...databaseSizingFields(DB_SHOWN),
+  ],
+};
+
+// ---------- Plantilla PostgreSQL independiente (D-43) ----------
+
+const DB_ACCESS: OptionGroup = {
+  id: 'db-access',
+  title: 'Acceso',
+  description: 'La base de datos solo acepta conexiones cifradas (TLS) desde el rango de IP que indiques.',
+  fields: [
+    {
+      type: 'text',
+      key: 'db_allowed_cidr',
+      label: 'IP o rango autorizado',
+      help: 'La IP pública de tu oficina o servidor terminada en /32 (por ejemplo, 203.0.113.10/32).',
+      placeholder: '203.0.113.10/32',
+      pattern: '^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)/([89]|[12]\\d|3[0-2])$',
+      patternMessage: 'Introduce una IPv4 con su prefijo, de /8 a /32 (p. ej. 203.0.113.10/32).',
+      required: true,
+      default: '',
+    },
+  ],
+};
+
+const DB_SIZING: OptionGroup = {
+  id: 'db-sizing',
+  title: 'Base de datos',
+  description: 'PostgreSQL 16 gestionado por AWS: parches, copias y cifrado incluidos.',
+  fields: databaseSizingFields(),
+};
+
+const DB_OBSERVABILITY: OptionGroup = {
+  id: 'db-observability',
+  title: 'Observabilidad de la base de datos',
+  description: 'Logs de PostgreSQL (errores y consultas de más de 1 s) y alarmas.',
+  fields: [
+    {
+      type: 'select',
+      key: 'log_retention_days',
+      label: 'Retención de logs',
+      default: '14',
+      choices: [
+        { value: '7', label: '7 días' },
+        { value: '14', label: '14 días' },
+        { value: '30', label: '30 días' },
+        { value: '90', label: '90 días' },
+      ],
+    },
+    {
+      type: 'toggle',
+      key: 'db_alarms',
+      label: 'Alarmas de CPU, espacio libre y conexiones',
+      help: 'Te avisan por email antes de que la base de datos se quede sin recursos.',
+      default: true,
+    },
+  ],
+};
+
 const NOTIFICATIONS: OptionGroup = {
   id: 'notifications',
   title: 'Avisos',
@@ -244,8 +386,8 @@ export const TEMPLATES: readonly Template[] = [
     layers: ['frontend'],
     awsServices: ['S3', 'CloudFront'],
     repoContract: [
-      '/frontend con un proyecto Angular (package.json y angular.json).',
-      'Se ejecuta npm ci y ng build; se publica la carpeta dist/<proyecto>/browser.',
+      '/frontend con un proyecto Angular (package.json, package-lock.json y angular.json).',
+      'Se ejecuta npm ci y npm run build con Node 22; se publica la carpeta dist/<proyecto>/browser.',
     ],
     optionGroups: [FRONT_OBSERVABILITY, FRONT_SECURITY, FRONT_DOMAIN, NOTIFICATIONS],
     usageFields: FRONT_USAGE,
@@ -256,15 +398,15 @@ export const TEMPLATES: readonly Template[] = [
     name: 'Spring Boot',
     tagline: 'API Java en servidores con autoescalado',
     description:
-      'Construye tu backend Spring Boot como imagen Docker y lo ejecuta en instancias EC2 con Auto Scaling detrás de un balanceador. Las instancias se renuevan de forma escalonada y, si las nuevas no pasan el health check, se vuelve a la versión anterior.',
+      'Construye tu backend Spring Boot como imagen Docker y lo ejecuta en instancias EC2 con Auto Scaling detrás de un balanceador, con HTTPS de CloudFront o de API Gateway. Las instancias se renuevan de forma escalonada y, si las nuevas no pasan el health check, se vuelve a la versión anterior. Puede incluir una base de datos PostgreSQL.',
     layers: ['backend'],
-    awsServices: ['ECR', 'EC2 Auto Scaling', 'ALB', 'VPC', 'CloudWatch Logs'],
+    awsServices: ['CloudFront', 'ECR', 'EC2 Auto Scaling', 'ALB', 'VPC', 'CloudWatch Logs'],
     repoContract: [
-      '/backend con Maven Wrapper (mvnw) y Java 21; se ejecuta ./mvnw -B verify.',
-      'Dockerfile opcional; si no hay, se usa uno basado en eclipse-temurin:21-jre.',
+      '/backend con Maven y Java 21; se ejecuta ./mvnw -B verify (o mvn si no hay wrapper). Las pruebas no tienen Docker disponible.',
+      'Dockerfile opcional; si no hay, se usa uno basado en eclipse-temurin:21-jre que no se ejecuta como root.',
       'La app escucha en el puerto 8080 y expone /actuator/health.',
     ],
-    optionGroups: [BACK_EXPOSURE, BACK_CAPACITY, BACK_OBSERVABILITY, BACK_ENV, NOTIFICATIONS],
+    optionGroups: [BACK_EXPOSURE, BACK_CAPACITY, DATABASE, BACK_OBSERVABILITY, BACK_ENV, NOTIFICATIONS],
     usageFields: BACK_USAGE,
     usagePresets: presets(false, true),
   },
@@ -287,12 +429,26 @@ export const TEMPLATES: readonly Template[] = [
       FRONT_DOMAIN,
       BACK_EXPOSURE,
       BACK_CAPACITY,
+      DATABASE,
       BACK_OBSERVABILITY,
       BACK_ENV,
       NOTIFICATIONS,
     ],
     usageFields: [...FRONT_USAGE, ...BACK_USAGE],
     usagePresets: presets(true, true),
+  },
+  {
+    id: 'postgresql',
+    name: 'PostgreSQL',
+    tagline: 'Base de datos gestionada, sin servidores que mantener',
+    description:
+      'Una base de datos PostgreSQL 16 en Amazon RDS, cifrada y con copias de seguridad automáticas. Se accede desde la IP que indiques y siempre con TLS. No necesita repositorio: el usuario es releasy y la contraseña queda en AWS Secrets Manager de tu cuenta.',
+    layers: ['database'],
+    awsServices: ['RDS PostgreSQL', 'Secrets Manager', 'VPC', 'CloudWatch Logs'],
+    repoContract: [],
+    optionGroups: [DB_ACCESS, DB_SIZING, DB_OBSERVABILITY, NOTIFICATIONS],
+    usageFields: [],
+    usagePresets: [],
   },
 ];
 
@@ -301,6 +457,11 @@ export function findTemplate(id: string): Template | undefined {
 }
 
 // ---------- Utilidades sobre opciones ----------
+
+/** Si la plantilla compila código: entonces la app necesita repositorio y rama (D-43). */
+export function needsRepository(template: Pick<Template, 'layers'>): boolean {
+  return template.layers.includes('frontend') || template.layers.includes('backend');
+}
 
 export function allFields(template: Template): OptionField[] {
   return template.optionGroups.flatMap((g) => g.fields);
@@ -319,7 +480,7 @@ export function isVisible(condition: VisibleWhen | undefined, options: AppOption
 }
 
 const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
-const ALARM_KEYS = ['front_alarms', 'backend_alarms'];
+const ALARM_KEYS = ['front_alarms', 'backend_alarms', 'db_alarms'];
 
 /** Errores de validación de las opciones (vacío si son válidas). La API aplica las mismas reglas. */
 export function validateOptions(template: Template, options: AppOptions): string[] {
@@ -344,6 +505,12 @@ export function validateOptions(template: Template, options: AppOptions): string
         }
         break;
       }
+      case 'select':
+        // Los valores llegan a Terraform (D-41): solo se aceptan los del catálogo.
+        if (!field.choices.some((c) => c.value === value)) {
+          errors.push(`${field.label}: elige una de las opciones disponibles.`);
+        }
+        break;
       case 'keyvalue':
         for (const key of Object.keys((value as Record<string, string>) ?? {})) {
           if (!ENV_VAR_NAME.test(key)) {

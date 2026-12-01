@@ -101,8 +101,8 @@ export class AppDetailPage implements OnInit {
     this.load();
   }
 
-  protected commitUrl(release: Release): string {
-    return `https://github.com/${this.app()?.repository}/commit/${release.commitSha}`;
+  protected commitUrl(sha: string): string {
+    return `https://github.com/${this.app()?.repository}/commit/${sha}`;
   }
 
   private load(): void {
