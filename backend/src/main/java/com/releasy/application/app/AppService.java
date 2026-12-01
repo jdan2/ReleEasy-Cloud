@@ -63,16 +63,16 @@ public class AppService {
      * Crea una aplicación y lanza el despliegue del último commit de la rama. Después, cada push a la
      * rama lanza otro (webhook).
      *
-     * <p>Exige la cuenta AWS y GitHub conectadas, una plantilla del catálogo con opciones válidas, y que
-     * el repositorio y la rama estén en la instalación de GitHub del cliente.
+     * <p>Exige la cuenta AWS conectada y una plantilla del catálogo con opciones válidas. Si la plantilla
+     * compila código, exige además GitHub conectado y que el repositorio y la rama estén en la
+     * instalación del cliente. Las plantillas sin código (postgresql, D-43) no tienen repositorio: se
+     * despliega solo la infraestructura.
      */
     public App create(String tenantId, NewApp request) {
         Tenant tenant = tenantService.get(tenantId);
         if (!tenant.aws().isConnected()) {
             throw new ConflictException("Conecta primero tu cuenta de AWS");
         }
-        long installationId = GithubConnectionService.requireInstallation(tenant);
-
         JsonNode template = catalog.find(request.templateId())
                 .orElseThrow(() -> new InvalidRequestException("Plantilla desconocida: " + request.templateId()));
         String name = request.name() == null ? "" : request.name();
@@ -82,13 +82,18 @@ public class AppService {
         if (apps.findByTenantId(tenantId).stream().anyMatch(a -> a.name().equals(name))) {
             throw new ConflictException("Ya tienes una aplicación llamada '" + name + "'");
         }
-        Repository repository = github.repositories(installationId).stream()
-                .filter(r -> r.fullName().equalsIgnoreCase(request.repository()))
-                .findFirst()
-                .orElseThrow(() -> new InvalidRequestException(
-                        "El repositorio " + request.repository() + " no está en tu instalación de GitHub"));
-        if (!repository.branches().contains(request.branch())) {
-            throw new InvalidRequestException("La rama " + request.branch() + " no existe en " + repository.fullName());
+        boolean withRepository = TemplateCatalog.needsRepository(template);
+        Long installationId = null;
+        String repositoryName = null;
+        String branch = null;
+        if (withRepository) {
+            installationId = GithubConnectionService.requireInstallation(tenant);
+            Repository repository = findRepository(installationId, request.repository());
+            if (request.branch() == null || !repository.branches().contains(request.branch())) {
+                throw new InvalidRequestException("La rama " + request.branch() + " no existe en " + repository.fullName());
+            }
+            repositoryName = repository.fullName().toLowerCase(Locale.ROOT);
+            branch = request.branch();
         }
         Map<String, Object> options = catalog.knownOptions(template, request.options());
         List<String> errors = catalog.validateOptions(template, options);
@@ -98,10 +103,22 @@ public class AppService {
 
         Instant now = clock.instant();
         App app = apps.save(new App(Ids.newAppId(), tenantId, name, request.templateId(),
-                repository.fullName().toLowerCase(Locale.ROOT), request.branch(), options,
+                repositoryName, branch, options,
                 catalog.knownUsage(template, request.usage()), urlPolicy.provisionalUrl(name, tenant.slug()), now, now));
-        deployLatestCommit(app, tenant, installationId);
+        if (withRepository) {
+            deployLatestCommit(app, tenant, installationId);
+        } else {
+            launcher.launchInfrastructure(app, tenant);
+        }
         return app;
+    }
+
+    private Repository findRepository(long installationId, String fullName) {
+        return github.repositories(installationId).stream()
+                .filter(r -> r.fullName().equalsIgnoreCase(fullName))
+                .findFirst()
+                .orElseThrow(() -> new InvalidRequestException(
+                        "El repositorio " + fullName + " no está en tu instalación de GitHub"));
     }
 
     /** Primer despliegue. Si GitHub falla, la app queda creada y se desplegará con el siguiente push. */
@@ -115,13 +132,20 @@ public class AppService {
 
     /**
      * Redespliega a mano el último commit de la rama (por si el webhook no llegó o el release falló).
-     * Un commit cuyo release falló se puede relanzar; uno ya en curso o desplegado con éxito, no.
+     * Un commit cuyo release falló se puede relanzar; uno ya en curso o desplegado con éxito, no. Sin
+     * repositorio (D-43), vuelve a aplicar la infraestructura con la misma regla.
      */
     public Release redeploy(String appId) {
         App app = get(appId);
         Tenant tenant = tenantService.get(app.tenantId());
         if (!tenant.aws().isConnected()) {
             throw new ConflictException("Conecta primero tu cuenta de AWS");
+        }
+        if (!app.hasRepository()) {
+            String releaseId = launcher.launchInfrastructure(app, tenant)
+                    .orElseThrow(() -> new ConflictException(
+                            "La infraestructura ya tiene un release en curso o desplegado correctamente."));
+            return releaseService.get(appId, releaseId);
         }
         long installationId = GithubConnectionService.requireInstallation(tenant);
         String releaseId = launchHead(app, tenant, installationId)
@@ -150,7 +174,10 @@ public class AppService {
                 .toList();
     }
 
-    /** Datos que envía el cliente para crear una app ({@code POST /api/me/apps}). */
+    /**
+     * Datos que envía el cliente para crear una app ({@code POST /api/me/apps}). {@code repository} y
+     * {@code branch} se ignoran en las plantillas sin código.
+     */
     public record NewApp(String name, String templateId, String repository, String branch,
                          Map<String, Object> options, Map<String, Object> usage) {
     }

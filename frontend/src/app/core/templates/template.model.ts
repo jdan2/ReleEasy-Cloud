@@ -13,14 +13,15 @@ export interface Template {
   layers: readonly Layer[];
   /** Servicios de AWS que crea siempre (los opcionales salen de las opciones). */
   awsServices: readonly string[];
-  /** Estructura que debe tener el repositorio del cliente. */
+  /** Estructura que debe tener el repositorio del cliente (vacía si la plantilla no usa repositorio). */
   repoContract: readonly string[];
   optionGroups: readonly OptionGroup[];
   usageFields: readonly UsageField[];
   usagePresets: readonly UsagePreset[];
 }
 
-export type Layer = 'frontend' | 'backend';
+/** `database` sola (plantilla postgresql) no compila código: la app no tiene repositorio (D-43). */
+export type Layer = 'frontend' | 'backend' | 'database';
 
 export interface OptionGroup {
   id: string;

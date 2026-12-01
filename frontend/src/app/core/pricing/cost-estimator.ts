@@ -36,6 +36,9 @@ const IMAGE_SIZE_GB = 0.4;
 const FRONT_ALARMS = 2;
 const BACKEND_ALARMS = 4;
 const SECONDS_PER_MONTH = HOURS_PER_MONTH * 3600;
+const DB_ALARMS = 3; // CPU, espacio libre y conexiones
+const DB_EXTRA_BACKUP_RATIO = 0.2; // copias que superan el almacenamiento gratuito
+const DB_LOGS_GB_PER_MONTH = 0.5; // logs de PostgreSQL (errores y consultas lentas)
 
 /**
  * Estima el coste mensual de una aplicación a partir de su plantilla, las opciones elegidas y el
@@ -44,6 +47,7 @@ const SECONDS_PER_MONTH = HOURS_PER_MONTH * 3600;
 export function estimateMonthlyCost(template: Template, options: AppOptions, usage: UsageEstimate): CostEstimate {
   const hasFront = template.layers.includes('frontend');
   const hasBack = template.layers.includes('backend');
+  const standaloneDb = template.layers.includes('database') && !hasBack;
   const lines: CostLine[] = [];
   let backendScalingExtra = 0;
 
@@ -55,6 +59,10 @@ export function estimateMonthlyCost(template: Template, options: AppOptions, usa
     lines.push(...back.lines);
     backendScalingExtra = back.scalingExtraUsd;
   }
+  if (standaloneDb) {
+    // Plantilla postgresql (D-43): sin NAT ni instancias, solo la base de datos.
+    lines.push(...databaseLines(options, options['db_alarms'] === true));
+  }
 
   const awsMonthlyUsd = round(lines.reduce((sum, line) => sum + line.monthlyUsd, 0));
   return {
@@ -63,7 +71,7 @@ export function estimateMonthlyCost(template: Template, options: AppOptions, usa
     awsMaxMonthlyUsd: round(awsMonthlyUsd + backendScalingExtra),
     platformFeeUsd: PLATFORM_FEE_PER_APP_USD,
     totalMonthlyUsd: round(awsMonthlyUsd + PLATFORM_FEE_PER_APP_USD),
-    assumptions: assumptions(hasFront, hasBack),
+    assumptions: assumptions(hasFront, hasBack, standaloneDb || options['database'] === true),
   };
 }
 
@@ -157,10 +165,13 @@ function backendLines(
     monthlyUsd: P.natGateway.perHour * HOURS_PER_MONTH + NAT_GB_PER_MONTH * P.natGateway.perGbProcessed,
   });
 
+  // Con el ALB, la API siempre sale por CloudFront (HTTPS, D-44): la del front en la plantilla
+  // combinada o una propia en la de solo backend. Con API Gateway, la respuesta sale de la región.
+  const viaCloudFront = behindCloudFront || !useApiGateway;
   lines.push(
-    behindCloudFront
+    viaCloudFront
       ? {
-          service: 'CloudFront (/api/*)',
+          service: behindCloudFront ? 'CloudFront (/api/*)' : 'CloudFront (HTTPS de la API)',
           detail: `${fmt(responseGb)} GB de respuestas de la API`,
           monthlyUsd: responseGb * P.cloudFront.perGbOut + (requests / 10_000) * P.cloudFront.per10kHttpsRequests,
         }
@@ -203,10 +214,49 @@ function backendLines(
   }
   lines.push({ service: 'ECR', detail: 'Imágenes Docker del backend', monthlyUsd: IMAGE_SIZE_GB * P.ecr.perGbMonth });
 
+  if (options['database'] === true) {
+    lines.push(...databaseLines(options, options['backend_alarms'] === true));
+  }
+
   return { lines, scalingExtraUsd: (maxInstances - minInstances) * instanceMonthly };
 }
 
-function assumptions(hasFront: boolean, hasBack: boolean): string[] {
+/** Base de datos RDS PostgreSQL (D-42): instancia, almacenamiento, copias, secreto, logs y alarmas. */
+export function databaseLines(options: AppOptions, withAlarms: boolean): CostLine[] {
+  const instanceClass = String(options['db_instance_class'] ?? 'db.t4g.micro');
+  const storageGb = num(options['db_storage_gb'], 20);
+  const multiAz = options['db_multi_az'] === true;
+  const copies = multiAz ? 2 : 1;
+  const hourly = num(P.rds.perHour[instanceClass], P.rds.perHour['db.t4g.micro']);
+  const lines: CostLine[] = [
+    {
+      service: 'RDS PostgreSQL',
+      detail: `${instanceClass}${multiAz ? ' Multi-AZ (2 copias)' : ''} con ${fmt(storageGb)} GB gp3`,
+      monthlyUsd: copies * (hourly * HOURS_PER_MONTH + storageGb * P.rds.gp3PerGbMonth),
+    },
+    {
+      service: 'Copias de seguridad de RDS',
+      detail: `~${fmt(storageGb * DB_EXTRA_BACKUP_RATIO)} GB por encima del espacio gratuito`,
+      monthlyUsd: storageGb * DB_EXTRA_BACKUP_RATIO * P.rds.backupPerGbMonth,
+    },
+    {
+      service: 'Secrets Manager',
+      detail: '1 secreto con las credenciales de la base de datos',
+      monthlyUsd: P.secretsManager.perSecretMonth,
+    },
+    {
+      service: 'CloudWatch Logs (PostgreSQL)',
+      detail: `~${fmt(DB_LOGS_GB_PER_MONTH)} GB de logs de la base de datos`,
+      monthlyUsd: DB_LOGS_GB_PER_MONTH * P.cloudWatch.perGbLogsIngested,
+    },
+  ];
+  if (withAlarms) {
+    lines.push({ service: 'CloudWatch Alarms', detail: `${DB_ALARMS} alarmas de la base de datos`, monthlyUsd: DB_ALARMS * P.cloudWatch.perAlarm });
+  }
+  return lines;
+}
+
+function assumptions(hasFront: boolean, hasBack: boolean, hasDb: boolean): string[] {
   const list = ['Precios bajo demanda aproximados, sin capa gratuita ni impuestos.'];
   if (hasFront) {
     list.push(`Cada visita genera unas ${REQUESTS_PER_PAGE_VIEW} peticiones a CloudFront.`);
@@ -214,6 +264,9 @@ function assumptions(hasFront: boolean, hasBack: boolean): string[] {
   if (hasBack) {
     list.push('El backend funciona 24/7 con el mínimo de instancias.');
     list.push(`Se generan ~${LOG_KB_PER_REQUEST} KB de logs por petición.`);
+  }
+  if (hasDb) {
+    list.push('La base de datos funciona 24/7; las copias de seguridad hasta su tamaño son gratuitas.');
   }
   return list;
 }

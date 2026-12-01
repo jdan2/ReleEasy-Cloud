@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,6 +48,7 @@ class GithubAppClientTest {
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-10-19T10:00:00Z"));
     private final AtomicInteger tokenRequests = new AtomicInteger();
+    private final AtomicReference<String> lastTokenRequestBody = new AtomicReference<>("");
     private KeyPair keys;
     private HttpServer server;
     private GithubAppClient client;
@@ -111,6 +113,20 @@ class GithubAppClientTest {
     }
 
     @Test
+    void elTokenParaClonarEsDeSoloLecturaDeUnRepositorioYNoSeReutiliza() {
+        assertThat(client.repositoryReadToken(42, "acme/tienda")).hasValue(INSTALLATION_TOKEN);
+        assertThat(lastTokenRequestBody.get())
+                .contains("\"repositories\":[\"tienda\"]")
+                .contains("\"permissions\":{\"contents\":\"read\"}");
+
+        // El token limitado no sustituye al de la instalación que usa la API.
+        lastTokenRequestBody.set("");
+        client.repositories(42);
+        assertThat(tokenRequests).hasValue(2);
+        assertThat(lastTokenRequestBody.get()).isEmpty();
+    }
+
+    @Test
     void ultimoCommitDeUnaRamaOVacioSiNoExiste() {
         assertThat(client.branchHead(42, "acme/tienda", "main")).hasValueSatisfying(commit -> {
             assertThat(commit.sha()).isEqualTo("abc123");
@@ -167,6 +183,7 @@ class GithubAppClientTest {
                 respond(exchange, 401, "{\"message\":\"A JSON web token could not be decoded\"}");
             } else if (method.equals("POST") && path.equals("/app/installations/42/access_tokens")) {
                 tokenRequests.incrementAndGet();
+                lastTokenRequestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 respond(exchange, 201, "{\"token\":\"%s\",\"expires_at\":\"%s\"}"
                         .formatted(INSTALLATION_TOKEN, clock.instant().plus(Duration.ofHours(1))));
             } else {

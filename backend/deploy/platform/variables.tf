@@ -16,13 +16,10 @@ variable "state_bucket_name" {
   type        = string
 }
 
-variable "github_token_secret_arn" {
-  description = <<-EOT
-    ARN del secreto de Secrets Manager con el token de instalacion de la GitHub App que
-    CodeBuild usa para clonar el repositorio del cliente. Se crea aparte (paso manual).
-  EOT
-  type        = string
-  default     = ""
+variable "artifact_retention_days" {
+  description = "Dias que se conservan los dist de los releases (artifacts/) en el bucket de estado."
+  type        = number
+  default     = 14
 }
 
 variable "releasy_repo_url" {

@@ -13,6 +13,7 @@ import com.releasy.infrastructure.adapters.memory.InMemoryAppRepository;
 import com.releasy.infrastructure.adapters.memory.InMemoryReleaseRepository;
 import com.releasy.infrastructure.adapters.memory.InMemoryTenantRepository;
 import com.releasy.support.MutableClock;
+import com.releasy.infrastructure.adapters.mock.MockGithubGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,7 @@ class GithubWebhookServiceTest {
     @BeforeEach
     void setUp() {
         ReleaseService releaseService = new ReleaseService(releases, apps, clock);
-        ReleaseLauncher launcher = new ReleaseLauncher(releases, releaseService, orchestrator, clock);
+        ReleaseLauncher launcher = new ReleaseLauncher(releases, releaseService, orchestrator, new MockGithubGateway(), clock);
         service = new GithubWebhookService(verifier, new PushEventFilter(), apps, tenants, launcher, new ObjectMapper());
 
         Tenant registered = Tenant.register("t-1", "Acme", "acme@example.com", "ext-123", clock.instant());

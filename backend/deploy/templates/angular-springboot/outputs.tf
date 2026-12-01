@@ -27,3 +27,13 @@ output "alb_dns_name" {
   description = "DNS del ALB del backend (origen de /api/* en CloudFront)."
   value       = module.backend.alb_dns_name
 }
+
+output "database_endpoint" {
+  description = "Host de la base de datos PostgreSQL (vacio si no hay base de datos)."
+  value       = var.database ? module.database[0].endpoint : ""
+}
+
+output "database_secret_arn" {
+  description = "Secreto de Secrets Manager con las credenciales de la base de datos (vacio si no hay)."
+  value       = var.database ? module.database[0].secret_arn : ""
+}

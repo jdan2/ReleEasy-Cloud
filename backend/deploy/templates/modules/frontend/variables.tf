@@ -36,11 +36,40 @@ variable "api_origin_domain" {
   default     = ""
 }
 
+variable "api_origin_header_name" {
+  description = "Cabecera que CloudFront anade en las peticiones al backend (la exige el ALB)."
+  type        = string
+  default     = "X-Releasy-Origin-Verify"
+}
+
+variable "api_origin_header_value" {
+  description = "Valor secreto de esa cabecera (salida origin_header_value del modulo backend)."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.api_origin_domain == "" || length(var.api_origin_header_value) >= 32
+    error_message = "Con api_origin_domain hay que pasar el secreto de origen del backend (32 caracteres o mas)."
+  }
+}
+
 # --- Opcion del catalogo: waf ---
 variable "enable_waf" {
   description = "Activa AWS WAF (reglas gestionadas y limite por IP) delante de CloudFront."
   type        = bool
   default     = false
+}
+
+variable "waf_rate_limit" {
+  description = "Peticiones maximas por IP en 5 minutos antes de que WAF la bloquee (solo con enable_waf)."
+  type        = number
+  default     = 2000
+
+  validation {
+    condition     = var.waf_rate_limit >= 100
+    error_message = "waf_rate_limit debe ser al menos 100 (minimo de AWS WAF)."
+  }
 }
 
 # --- Opcion del catalogo: front_alarms ---
@@ -82,6 +111,11 @@ variable "acm_certificate_arn" {
   EOT
   type        = string
   default     = ""
+
+  validation {
+    condition     = !var.custom_domain || can(regex("^arn:aws:acm:us-east-1:[0-9]{12}:certificate/", var.acm_certificate_arn))
+    error_message = "Con custom_domain hay que indicar un certificado de ACM de us-east-1."
+  }
 }
 
 # --- Opcion del catalogo: notification_email (destino de las alarmas) ---

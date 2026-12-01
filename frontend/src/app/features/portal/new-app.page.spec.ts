@@ -102,4 +102,37 @@ describe('NewAppPage (modo demo)', () => {
 
     expect(el().querySelector('aside [role="alert"]')!.textContent).toContain('Nombre');
   });
+
+  it('PostgreSQL: sin repositorio ni uso estimado, crea la app con repository y branch a null', async () => {
+    fixture = TestBed.createComponent(NewAppPage);
+    fixture.componentRef.setInput('templateId', 'postgresql');
+    fixture.detectChanges();
+    await settle();
+    await settle();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    expect(el().querySelector('#app-repo')).toBeNull();
+    expect(el().textContent).not.toContain('Uso estimado');
+    expect(totalText()).toContain('Total estimado');
+
+    const name = el().querySelector<HTMLInputElement>('#app-name')!;
+    name.value = 'clientes-db';
+    name.dispatchEvent(new Event('input'));
+    for (const [id, value] of [
+      ['opt-db_allowed_cidr', '203.0.113.10/32'],
+      ['opt-notification_email', 'ops@ferreteria-lopez.es'],
+    ]) {
+      const input = el().querySelector<HTMLInputElement>(`#${id}`)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    }
+    fixture.detectChanges();
+
+    el().querySelector<HTMLButtonElement>('aside button.btn-primary')!.click();
+    await settle();
+
+    expect(navigate).toHaveBeenCalledWith(['/portal/apps', expect.stringMatching(/^a-/)]);
+    const created = TestBed.inject(MockBackend).myApps(TestBed.inject(AuthService).authorizationHeader()!.slice(7));
+    expect(created.find((a) => a.name === 'clientes-db')).toMatchObject({ repository: null, branch: null, templateId: 'postgresql' });
+  });
 });

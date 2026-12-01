@@ -66,6 +66,20 @@ export const AWS_PRICES = {
   ecr: {
     perGbMonth: 0.1,
   },
+  /** RDS for PostgreSQL, Single-AZ (Multi-AZ cuesta el doble en instancia y almacenamiento). Revisado en 2026-11. */
+  rds: {
+    perHour: {
+      'db.t4g.micro': 0.018,
+      'db.t4g.small': 0.036,
+      'db.t4g.medium': 0.072,
+    } as Record<string, number>,
+    gp3PerGbMonth: 0.127,
+    /** Las copias hasta el 100 % del almacenamiento son gratuitas; se estima un 20 % adicional. */
+    backupPerGbMonth: 0.095,
+  },
+  secretsManager: {
+    perSecretMonth: 0.4,
+  },
 } as const;
 
 /** Cuota mensual simulada de la plataforma por aplicación (lo que cobraría ReleEasy). */

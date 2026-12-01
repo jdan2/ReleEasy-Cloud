@@ -15,8 +15,8 @@ import java.time.Instant;
  * la fecha, una consulta por {@code appId} en orden descendente devuelve el historial del más reciente
  * al más antiguo.
  *
- * <p>Los nombres de los atributos son un contrato con la máquina de estados y {@code buildspec-deploy.yml},
- * que actualizan {@code status}, {@code url}, {@code errorMessage} y {@code updatedAt} directamente.
+ * <p>Los nombres de los atributos son un contrato con la máquina de estados ({@code state-machine.asl.json}),
+ * que actualiza {@code status}, {@code url}, {@code errorMessage} y {@code updatedAt} directamente (D-44).
  */
 @DynamoDbBean
 public class ReleaseItem {

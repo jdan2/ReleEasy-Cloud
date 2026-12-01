@@ -1,12 +1,45 @@
 {
-  "Comment": "Despliegue de un release de ReleEasy: build -> deploy. Copia canonica de la definicion que platform/stepfunctions.tf genera con jsonencode. La entrada de la ejecucion es el DeploymentRequest serializado por el backend.",
-  "StartAt": "Build",
+  "Comment": "Despliegue de un release de ReleEasy: RUNNING -> [build] -> deploy -> SUCCEEDED, o FAILED si algo falla. La entrada es el DeploymentRequest serializado por la API. platform/stepfunctions.tf carga este archivo con templatefile (nombres de proyectos y tablas).",
+  "StartAt": "MarkRunning",
   "States": {
+    "MarkRunning": {
+      "Type": "Task",
+      "Comment": "El release pasa de PENDING a RUNNING al arrancar el pipeline.",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${releases_table}",
+        "Key": { "appId": { "S.$": "$.appId" }, "releaseId": { "S.$": "$.releaseId" } },
+        "UpdateExpression": "SET #s = :running, updatedAt = :t",
+        "ConditionExpression": "#s = :pending",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": {
+          ":running": { "S": "RUNNING" },
+          ":pending": { "S": "PENDING" },
+          ":t": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "HasSourceCode",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "PipelineFailed" }]
+    },
+    "HasSourceCode": {
+      "Type": "Choice",
+      "Comment": "Las plantillas sin codigo (postgresql, D-43) no tienen repositorio: se salta el build.",
+      "Choices": [{ "Variable": "$.repository", "IsNull": true, "Next": "SkipBuild" }],
+      "Default": "Build"
+    },
+    "SkipBuild": {
+      "Type": "Pass",
+      "Comment": "Sin build no hay dist que verificar.",
+      "Result": { "distSha256": "none" },
+      "ResultPath": "$.build",
+      "Next": "Deploy"
+    },
     "Build": {
       "Type": "Task",
       "Resource": "arn:aws:states:::codebuild:startBuild.sync",
       "Parameters": {
-        "ProjectName": "releasy-build",
+        "ProjectName": "${build_project}",
         "EnvironmentVariablesOverride": [
           { "Name": "RELEASE_ID", "Value.$": "$.releaseId" },
           { "Name": "TENANT_ID", "Value.$": "$.tenantId" },
@@ -19,24 +52,21 @@
           { "Name": "BRANCH", "Value.$": "$.branch" },
           { "Name": "COMMIT_SHA", "Value.$": "$.commitSha" },
           { "Name": "TEMPLATE_ID", "Value.$": "$.templateId" },
+          { "Name": "GITHUB_TOKEN", "Value.$": "$.githubToken" },
           { "Name": "DIST_ARTIFACT_KEY", "Value.$": "States.Format('artifacts/{}/{}/{}/dist.tgz', $.tenantId, $.appId, $.releaseId)" }
         ]
       },
-      "ResultPath": "$.buildResult",
+      "Comment": "El build exporta una sola variable, DIST_SHA256 (huella del dist), que se pasa al deploy.",
+      "ResultSelector": { "distSha256.$": "$.Build.ExportedEnvironmentVariables[0].Value" },
+      "ResultPath": "$.build",
       "Next": "Deploy",
-      "Catch": [
-        {
-          "ErrorEquals": ["States.ALL"],
-          "ResultPath": "$.error",
-          "Next": "Failed"
-        }
-      ]
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "BuildFailed" }]
     },
     "Deploy": {
       "Type": "Task",
       "Resource": "arn:aws:states:::codebuild:startBuild.sync",
       "Parameters": {
-        "ProjectName": "releasy-deploy",
+        "ProjectName": "${deploy_project}",
         "EnvironmentVariablesOverride": [
           { "Name": "RELEASE_ID", "Value.$": "$.releaseId" },
           { "Name": "TENANT_ID", "Value.$": "$.tenantId" },
@@ -46,18 +76,94 @@
           { "Name": "TENANT_ROLE_ARN", "Value.$": "$.tenantRoleArn" },
           { "Name": "EXTERNAL_ID", "Value.$": "$.externalId" },
           { "Name": "TEMPLATE_ID", "Value.$": "$.templateId" },
+          { "Name": "COMMIT_SHA", "Value.$": "$.commitSha" },
+          { "Name": "OPTIONS_JSON", "Value.$": "States.JsonToString($.options)" },
+          { "Name": "DIST_SHA256", "Value.$": "$.build.distSha256" },
           { "Name": "DIST_ARTIFACT_KEY", "Value.$": "States.Format('artifacts/{}/{}/{}/dist.tgz', $.tenantId, $.appId, $.releaseId)" }
         ]
       },
-      "ResultPath": "$.deployResult",
-      "Next": "Succeeded",
-      "Catch": [
-        {
-          "ErrorEquals": ["States.ALL"],
-          "ResultPath": "$.error",
-          "Next": "Failed"
+      "Comment": "El deploy exporta una sola variable, APP_URL (salida url de Terraform).",
+      "ResultSelector": { "url.$": "$.Build.ExportedEnvironmentVariables[0].Value" },
+      "ResultPath": "$.deploy",
+      "Next": "SaveAppUrl",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "DeployFailed" }]
+    },
+    "SaveAppUrl": {
+      "Type": "Task",
+      "Comment": "La URL real (CloudFront, API Gateway o la cadena de conexion) sustituye a la provisional de la app.",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${apps_table}",
+        "Key": { "appId": { "S.$": "$.appId" } },
+        "UpdateExpression": "SET #u = :u, updatedAt = :t",
+        "ConditionExpression": "attribute_exists(appId)",
+        "ExpressionAttributeNames": { "#u": "url" },
+        "ExpressionAttributeValues": {
+          ":u": { "S.$": "$.deploy.url" },
+          ":t": { "S.$": "$$.State.EnteredTime" }
         }
-      ]
+      },
+      "ResultPath": null,
+      "Next": "MarkSucceeded",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "PipelineFailed" }]
+    },
+    "MarkSucceeded": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${releases_table}",
+        "Key": { "appId": { "S.$": "$.appId" }, "releaseId": { "S.$": "$.releaseId" } },
+        "UpdateExpression": "SET #s = :ok, #u = :u, updatedAt = :t",
+        "ExpressionAttributeNames": { "#s": "status", "#u": "url" },
+        "ExpressionAttributeValues": {
+          ":ok": { "S": "SUCCEEDED" },
+          ":u": { "S.$": "$.deploy.url" },
+          ":t": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Succeeded",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "PipelineFailed" }]
+    },
+    "BuildFailed": {
+      "Type": "Pass",
+      "Result": { "message": "La construcción falló (clonado, compilación, pruebas o imagen Docker). Revisa los logs de CodeBuild del proyecto releasy-build." },
+      "ResultPath": "$.failure",
+      "Next": "MarkFailed"
+    },
+    "DeployFailed": {
+      "Type": "Pass",
+      "Result": { "message": "El despliegue con Terraform falló. Revisa los logs de CodeBuild del proyecto releasy-deploy." },
+      "ResultPath": "$.failure",
+      "Next": "MarkFailed"
+    },
+    "PipelineFailed": {
+      "Type": "Pass",
+      "Result": { "message": "El pipeline falló antes de terminar. Revisa la ejecución de Step Functions." },
+      "ResultPath": "$.failure",
+      "Next": "MarkFailed"
+    },
+    "MarkFailed": {
+      "Type": "Task",
+      "Comment": "Solo si el release sigue en curso: nunca pisa un estado final ya escrito.",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${releases_table}",
+        "Key": { "appId": { "S.$": "$.appId" }, "releaseId": { "S.$": "$.releaseId" } },
+        "UpdateExpression": "SET #s = :failed, errorMessage = :e, updatedAt = :t",
+        "ConditionExpression": "#s IN (:pending, :running)",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": {
+          ":failed": { "S": "FAILED" },
+          ":pending": { "S": "PENDING" },
+          ":running": { "S": "RUNNING" },
+          ":e": { "S.$": "$.failure.message" },
+          ":t": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Failed",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.markFailedError", "Next": "Failed" }]
     },
     "Succeeded": {
       "Type": "Succeed"
@@ -65,7 +171,7 @@
     "Failed": {
       "Type": "Fail",
       "Error": "DeploymentFailed",
-      "Cause": "El build o el deploy del release fallaron; el estado FAILED lo escribe el propio pipeline."
+      "Cause": "El build o el deploy del release fallaron; el motivo esta en el release (errorMessage) y en los logs de CodeBuild."
     }
   }
 }

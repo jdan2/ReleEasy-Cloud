@@ -88,7 +88,7 @@ interface AppSummary {
                       <span class="font-semibold text-slate-900">{{ s.app.name }}</span>
                       <span class="rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">{{ s.templateName }}</span>
                     </div>
-                    <p class="mt-2 font-mono text-xs text-slate-600">{{ s.app.repository }} · {{ s.app.branch }}</p>
+                    <p class="mt-2 font-mono text-xs text-slate-600">{{ s.app.repository ? s.app.repository + ' · ' + s.app.branch : 'Sin repositorio' }}</p>
                     <p class="mt-1 truncate text-xs text-indigo-600">{{ s.app.url }}</p>
                     @if (s.monthlyUsd !== null) {
                       <p class="mt-3 text-sm text-slate-700">

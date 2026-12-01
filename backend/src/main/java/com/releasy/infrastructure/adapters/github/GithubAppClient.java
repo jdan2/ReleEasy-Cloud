@@ -135,6 +135,18 @@ public class GithubAppClient implements GithubGateway {
         }
     }
 
+    @Override
+    public Optional<String> repositoryReadToken(long installationId, String repository) {
+        // GitHub espera el nombre del repositorio sin el propietario.
+        String name = repository.substring(repository.indexOf('/') + 1);
+        ObjectNode body = json.createObjectNode();
+        body.putArray("repositories").add(name);
+        body.putObject("permissions").put("contents", "read");
+        JsonNode response = request("POST", URI.create(apiUrl + "/app/installations/" + installationId + "/access_tokens"),
+                appJwt(), body.toString());
+        return Optional.of(response.path("token").asText());
+    }
+
     /** JWT de la app. {@code iat} se adelanta 60 s para tolerar diferencias de reloj con GitHub. */
     String appJwt() {
         Instant now = clock.instant();

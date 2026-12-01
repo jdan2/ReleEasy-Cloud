@@ -36,6 +36,66 @@ resource "aws_s3_bucket_public_access_block" "state" {
   restrict_public_buckets = true
 }
 
+# Solo se admite el acceso por HTTPS al bucket (D-44).
+data "aws_iam_policy_document" "state_tls_only" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.state.arn,
+      "${aws_s3_bucket.state.arn}/*",
+    ]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "state" {
+  bucket = aws_s3_bucket.state.id
+  policy = data.aws_iam_policy_document.state_tls_only.json
+  # La politica se aplica despues del bloqueo de acceso publico.
+  depends_on = [aws_s3_bucket_public_access_block.state]
+}
+
+# Los dist de cada release (artifacts/) solo hacen falta durante el despliegue, y las
+# versiones antiguas de los estados no se guardan indefinidamente.
+resource "aws_s3_bucket_lifecycle_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  rule {
+    id     = "expirar-artefactos"
+    status = "Enabled"
+    filter {
+      prefix = "artifacts/"
+    }
+    expiration {
+      days = var.artifact_retention_days
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+
+  rule {
+    id     = "versiones-antiguas-de-estados"
+    status = "Enabled"
+    filter {
+      prefix = "tenants/"
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+  }
+}
+
 # --- Tablas DynamoDB de la plataforma (modo real del backend) ---
 # Las claves e indices coinciden con el modelo del backend (infrastructure/adapters/dynamodb):
 #   users:    particion email

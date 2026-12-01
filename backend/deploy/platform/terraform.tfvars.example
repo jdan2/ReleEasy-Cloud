@@ -7,9 +7,8 @@ region = "us-east-1"
 # Sugerencia: releasy-state-<id de tu cuenta de 12 digitos>
 state_bucket_name = "releasy-state-123456789012"
 
-# Opcional: ARN del secreto de Secrets Manager con el token de la GitHub App.
-# No hace falta si el repositorio de prueba es publico.
-# github_token_secret_arn = ""
+# El token de GitHub ya no se configura aqui: la API genera uno por release, de solo
+# lectura y limitado al repositorio de la app (D-44).
 
 # Opcional: repositorio publico de ReleEasy y rama de los que el deploy clona las plantillas.
 # releasy_repo_url    = "https://github.com/jdan2/ReleEasy-Cloud"

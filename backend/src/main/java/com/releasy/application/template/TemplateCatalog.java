@@ -29,7 +29,7 @@ import java.util.stream.StreamSupport;
 public class TemplateCatalog {
 
     private static final Pattern ENV_VAR_NAME = Pattern.compile("^[A-Z_][A-Z0-9_]*$");
-    private static final List<String> ALARM_KEYS = List.of("front_alarms", "backend_alarms");
+    private static final List<String> ALARM_KEYS = List.of("front_alarms", "backend_alarms", "db_alarms");
 
     private final List<JsonNode> templates;
 
@@ -48,6 +48,19 @@ public class TemplateCatalog {
 
     public List<JsonNode> all() {
         return templates;
+    }
+
+    /**
+     * Si la plantilla compila código (capa {@code frontend} o {@code backend}) y, por tanto, la app
+     * necesita repositorio y rama. Equivale a {@code needsRepository} del portal (D-43).
+     */
+    public static boolean needsRepository(JsonNode template) {
+        for (JsonNode layer : template.path("layers")) {
+            if (layer.asText().equals("frontend") || layer.asText().equals("backend")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Optional<JsonNode> find(String id) {
@@ -110,6 +123,16 @@ public class TemplateCatalog {
                     } else if (!text.isEmpty() && field.hasNonNull("pattern")
                             && !Pattern.compile(field.get("pattern").asText()).matcher(text).find()) {
                         errors.add(label + ": " + field.path("patternMessage").asText("formato no válido."));
+                    }
+                }
+                case "select" -> {
+                    // Los valores llegan a Terraform (D-41): solo se aceptan los del catálogo.
+                    boolean allowed = false;
+                    for (JsonNode choice : field.path("choices")) {
+                        allowed |= choice.path("value").asText().equals(value);
+                    }
+                    if (!allowed) {
+                        errors.add(label + ": elige una de las opciones disponibles.");
                     }
                 }
                 case "keyvalue" -> {

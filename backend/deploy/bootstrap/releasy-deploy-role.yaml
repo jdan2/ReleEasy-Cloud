@@ -63,8 +63,8 @@ Resources:
               StringEquals:
                 "sts:ExternalId": !Ref ExternalId
       # Permisos de despliegue, acotados a los servicios que usan las plantillas de
-      # ReleEasy (angular-static, springboot-api y angular-springboot). Se separan en
-      # politicas por area para que sean legibles y auditables.
+      # ReleEasy (angular-static, springboot-api, angular-springboot y la base de datos
+      # opcional). Se separan en politicas por area para que sean legibles y auditables.
       Policies:
         # --- Front estatico: S3 privado + CloudFront con OAC ---
         - PolicyName: ReleEasy-Frontend
@@ -216,6 +216,9 @@ Resources:
                 Resource:
                   - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/releasy/*"
                   - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/releasy/*:*"
+                  # Logs de PostgreSQL de la base de datos opcional (D-42).
+                  - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/rds/instance/releasy-*"
+                  - !Sub "arn:aws:logs:*:${AWS::AccountId}:log-group:/aws/rds/instance/releasy-*:*"
               - Sid: Alarms
                 Effect: Allow
                 Action:
@@ -256,19 +259,81 @@ Resources:
                   - "xray:UntagResource"
                 Resource: "*"
 
-        # --- Opcionales: WAF, dominio propio (Route 53 + ACM), API Gateway ---
+        # --- Opcionales: WAF, dominio propio (certificado de ACM) y API Gateway ---
         - PolicyName: ReleEasy-Optional
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: WafDomainApiGateway
+              - Sid: WafApiGateway
                 Effect: Allow
                 Action:
                   - "wafv2:*"
-                  - "route53:*"
-                  - "acm:*"
                   - "apigateway:*"
                 Resource: "*"
+              # Dominio propio: las plantillas solo REFERENCIAN un certificado que el cliente
+              # ya tiene en ACM; no crean ni borran certificados ni registros DNS. Por eso
+              # ACM es de solo lectura y no hay permisos de Route 53 (D-44).
+              - Sid: AcmReadOnly
+                Effect: Allow
+                Action:
+                  - "acm:DescribeCertificate"
+                  - "acm:GetCertificate"
+                  - "acm:ListCertificates"
+                  - "acm:ListTagsForCertificate"
+                Resource: "*"
+
+        # --- Base de datos opcional: RDS PostgreSQL + credenciales en Secrets Manager (D-42) ---
+        - PolicyName: ReleEasy-Database
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Lecturas completas: el provider lee versiones de motor, opciones y estado.
+              - Sid: RdsRead
+                Effect: Allow
+                Action:
+                  - "rds:Describe*"
+                  - "rds:ListTagsForResource"
+                Resource: "*"
+              # Escrituras solo sobre recursos con prefijo releasy-. Los grupos de opciones y
+              # de parametros por defecto (default.*) tambien se referencian al crear la BD.
+              - Sid: RdsWrite
+                Effect: Allow
+                Action: "rds:*"
+                Resource:
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:db:releasy-*"
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:subgrp:releasy-*"
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:pg:releasy-*"
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:snapshot:releasy-*"
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:og:default*"
+                  - !Sub "arn:aws:rds:*:${AWS::AccountId}:pg:default*"
+              - Sid: DbSecrets
+                Effect: Allow
+                Action:
+                  - "secretsmanager:CreateSecret"
+                  - "secretsmanager:DeleteSecret"
+                  - "secretsmanager:DescribeSecret"
+                  - "secretsmanager:GetResourcePolicy"
+                  - "secretsmanager:GetSecretValue"
+                  - "secretsmanager:PutSecretValue"
+                  - "secretsmanager:UpdateSecret"
+                  - "secretsmanager:TagResource"
+                  - "secretsmanager:UntagResource"
+                Resource: !Sub "arn:aws:secretsmanager:*:${AWS::AccountId}:secret:releasy-*"
+              # Cifrado con las claves gestionadas por AWS (aws/rds y aws/secretsmanager),
+              # solo a traves de esos dos servicios.
+              - Sid: KmsViaServices
+                Effect: Allow
+                Action:
+                  - "kms:DescribeKey"
+                  - "kms:CreateGrant"
+                  - "kms:Decrypt"
+                  - "kms:GenerateDataKey*"
+                Resource: "*"
+                Condition:
+                  StringLike:
+                    "kms:ViaService":
+                      - "rds.*.amazonaws.com"
+                      - "secretsmanager.*.amazonaws.com"
 
         # --- IAM: crear los roles de instancia y perfiles que necesitan las apps ---
         # Acotado por prefijo de nombre (releasy-*) para no poder crear roles arbitrarios.
@@ -322,6 +387,7 @@ Resources:
                       - "elasticloadbalancing.amazonaws.com"
                       - "rum.amazonaws.com"
                       - "ops.apigateway.amazonaws.com"
+                      - "rds.amazonaws.com"
 
 # -----------------------------------------------------------------------------
 # Salida

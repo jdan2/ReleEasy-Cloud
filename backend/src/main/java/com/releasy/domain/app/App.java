@@ -11,8 +11,9 @@ import java.util.Map;
  * @param tenantId   cliente propietario
  * @param name       nombre corto (slug), usado en nombres de recursos AWS
  * @param templateId plantilla del catálogo ({@code angular-static}, {@code springboot-api}...)
- * @param repository repositorio {@code owner/repo}, normalizado en minúsculas
- * @param branch     rama que dispara los despliegues
+ * @param repository repositorio {@code owner/repo}, normalizado en minúsculas; {@code null} en las
+ *                   plantillas sin código (postgresql, D-43)
+ * @param branch     rama que dispara los despliegues; {@code null} si no hay repositorio
  * @param options    componentes opcionales elegidos (claves de la plantilla); serán variables de Terraform
  * @param usage      uso estimado indicado por el cliente (para la estimación de costes)
  * @param url        URL pública: provisional al crearla y real tras el primer despliegue correcto
@@ -39,7 +40,11 @@ public record App(
         return new App(id, tenantId, name, templateId, repository, branch, options, usage, newUrl, createdAt, now);
     }
 
+    public boolean hasRepository() {
+        return repository != null;
+    }
+
     public boolean tracksBranch(String pushedBranch) {
-        return branch.equals(pushedBranch);
+        return branch != null && branch.equals(pushedBranch);
     }
 }

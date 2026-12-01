@@ -4,7 +4,7 @@ import { forkJoin, of } from 'rxjs';
 import { AppOptions, GithubRepository, OptionValue, Tenant, UsageEstimate } from '../../core/api/models';
 import { ReleasyApi } from '../../core/api/releasy-api.service';
 import { estimateMonthlyCost } from '../../core/pricing/cost-estimator';
-import { defaultOptions, defaultUsage, isVisible, validateOptions } from '../../core/templates/template-catalog';
+import { defaultOptions, defaultUsage, isVisible, needsRepository, validateOptions } from '../../core/templates/template-catalog';
 import { Template, UsagePreset } from '../../core/templates/template.model';
 import { CostBreakdown } from '../../shared/cost-breakdown';
 import { describeHttpError } from '../../shared/http-error';
@@ -13,8 +13,9 @@ import { OptionFieldComponent } from '../../shared/option-field';
 const APP_NAME = /^[a-z][a-z0-9-]{2,19}$/;
 
 /**
- * Alta de una aplicación a partir de una plantilla: nombre, repositorio y rama, componentes
- * opcionales y uso estimado. El coste mensual se recalcula en cada cambio.
+ * Alta de una aplicación a partir de una plantilla: nombre, repositorio y rama (solo si la plantilla
+ * compila código; D-43), componentes opcionales y uso estimado. El coste mensual se recalcula en cada
+ * cambio.
  *
  * El formulario usa signals en lugar de Reactive Forms porque sus campos salen de la definición de la
  * plantilla y cambian de visibilidad según otras opciones.
@@ -46,9 +47,15 @@ export class NewAppPage implements OnInit {
   protected readonly usage = signal<UsageEstimate>({});
   protected readonly activePreset = signal<UsagePreset['id'] | null>('medium');
 
-  protected readonly connected = computed(
-    () => this.tenant()?.aws.status === 'CONNECTED' && this.tenant()?.github.status === 'CONNECTED',
-  );
+  /** La plantilla compila código de un repositorio (todas salvo postgresql). */
+  protected readonly needsRepo = computed(() => {
+    const template = this.template();
+    return template ? needsRepository(template) : true;
+  });
+  protected readonly awsConnected = computed(() => this.tenant()?.aws.status === 'CONNECTED');
+  protected readonly githubConnected = computed(() => this.tenant()?.github.status === 'CONNECTED');
+  /** GitHub solo hace falta si la plantilla usa repositorio. */
+  protected readonly connected = computed(() => this.awsConnected() && (this.githubConnected() || !this.needsRepo()));
   protected readonly branches = computed(
     () => this.repositories().find((r) => r.fullName === this.repository())?.branches ?? [],
   );
@@ -68,10 +75,10 @@ export class NewAppPage implements OnInit {
     if (!APP_NAME.test(this.name())) {
       list.push('Nombre: 3-20 caracteres en minúsculas, dígitos o guiones; empieza por letra.');
     }
-    if (!this.repository()) {
+    if (this.needsRepo() && !this.repository()) {
       list.push('Repositorio: elige uno de tus repositorios.');
     }
-    if (!this.branch()) {
+    if (this.needsRepo() && !this.branch()) {
       list.push('Rama: elige la rama que se desplegará.');
     }
     return [...list, ...validateOptions(template, this.options())];
@@ -126,8 +133,8 @@ export class NewAppPage implements OnInit {
       .createApp({
         name: this.name(),
         templateId: template.id,
-        repository: this.repository(),
-        branch: this.branch(),
+        repository: this.needsRepo() ? this.repository() : null,
+        branch: this.needsRepo() ? this.branch() : null,
         options: this.visibleOptions(template),
         usage: this.usage(),
       })

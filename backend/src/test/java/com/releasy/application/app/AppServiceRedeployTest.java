@@ -47,7 +47,7 @@ class AppServiceRedeployTest {
     @BeforeEach
     void setUp() {
         releaseService = new ReleaseService(releases, apps, clock);
-        ReleaseLauncher launcher = new ReleaseLauncher(releases, releaseService, orchestrator, clock);
+        ReleaseLauncher launcher = new ReleaseLauncher(releases, releaseService, orchestrator, github, clock);
         service = new AppService(apps, new TenantService(tenants, clock), new TemplateCatalog(List.of()), github,
                 launcher, releaseService, new AppUrlPolicy("apps.releasy.local"), clock);
 
@@ -67,6 +67,28 @@ class AppServiceRedeployTest {
         assertThat(release.commitMessage()).isEqualTo("Arregla el carrito");
         assertThat(orchestrator.requests).hasSize(1);
         assertThat(orchestrator.requests.getFirst().releaseId()).isEqualTo(release.id());
+    }
+
+    @Test
+    void elDespliegueLlevaUnTokenDeSoloLecturaDelRepositorioQueNoApareceEnLosLogs() {
+        github.token = Optional.of("ghs_secreto");
+
+        service.redeploy("a-1");
+
+        DeploymentRequest request = orchestrator.requests.getFirst();
+        assertThat(github.tokenRequests).containsExactly("42:acme/tienda");
+        assertThat(request.githubToken()).isEqualTo("ghs_secreto");
+        assertThat(request.toString()).doesNotContain("ghs_secreto").contains("githubToken=***");
+    }
+
+    @Test
+    void siGithubNoDaTokenElDespliegueSigueSinToken() {
+        github.tokenFailure = new IllegalStateException("GitHub caído");
+
+        Release release = service.redeploy("a-1");
+
+        assertThat(release.status()).isEqualTo(ReleaseStatus.PENDING);
+        assertThat(orchestrator.requests.getFirst().githubToken()).isEqualTo(DeploymentRequest.NO_VALUE);
     }
 
     @Test
@@ -163,6 +185,18 @@ class AppServiceRedeployTest {
 
     private static class StubGithub implements GithubGateway {
         Optional<Commit> head = Optional.empty();
+        Optional<String> token = Optional.empty();
+        RuntimeException tokenFailure;
+        final List<String> tokenRequests = new ArrayList<>();
+
+        @Override
+        public Optional<String> repositoryReadToken(long installationId, String repository) {
+            tokenRequests.add(installationId + ":" + repository);
+            if (tokenFailure != null) {
+                throw tokenFailure;
+            }
+            return token;
+        }
 
         @Override
         public UserAuthorization authorizeUser(String code) {

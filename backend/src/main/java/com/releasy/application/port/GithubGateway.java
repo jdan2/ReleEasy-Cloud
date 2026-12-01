@@ -29,6 +29,19 @@ public interface GithubGateway {
     /** Último commit de una rama, o vacío si la rama no existe. */
     Optional<Commit> branchHead(long installationId, String repository, String branch);
 
+    /**
+     * Token de instalación para que el pipeline clone un repositorio (D-44): solo lectura del contenido,
+     * limitado a ese repositorio y válido una hora. Así un token filtrado durante el build no da acceso a
+     * los demás repositorios del cliente.
+     *
+     * <p>Por defecto, vacío: sin token, el pipeline solo puede clonar repositorios públicos (modo mock).
+     *
+     * @param repository repositorio en formato {@code owner/repo}
+     */
+    default Optional<String> repositoryReadToken(long installationId, String repository) {
+        return Optional.empty();
+    }
+
     /** @param accountLogin usuario u organización de GitHub donde está instalada la app */
     record Installation(long id, String accountLogin) {
     }

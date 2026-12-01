@@ -11,7 +11,7 @@ locals {
   # Dos /24 por zona: una publica y una privada, derivadas del CIDR de la VPC.
   public_cidrs  = [for i in range(var.az_count) : cidrsubnet(var.vpc_cidr, 8, i)]
   private_cidrs = [for i in range(var.az_count) : cidrsubnet(var.vpc_cidr, 8, i + 128)]
-  nat_count     = var.single_nat_gateway ? 1 : var.az_count
+  nat_count     = var.enable_nat ? (var.single_nat_gateway ? 1 : var.az_count) : 0
 }
 
 resource "aws_vpc" "this" {
@@ -80,9 +80,13 @@ resource "aws_nat_gateway" "this" {
 resource "aws_route_table" "private" {
   count  = var.az_count
   vpc_id = aws_vpc.this.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
+  # Sin NAT, la tabla privada solo tiene la ruta local de la VPC.
+  dynamic "route" {
+    for_each = var.enable_nat ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
+    }
   }
   tags = merge(var.tags, { Name = "${var.name_prefix}-private-rt-${count.index}" })
 }

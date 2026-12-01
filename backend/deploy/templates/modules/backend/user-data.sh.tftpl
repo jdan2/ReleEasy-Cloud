@@ -3,14 +3,23 @@
 # contra ECR y arranca el contenedor del backend. Un contenedor por instancia (D-23).
 set -euo pipefail
 
-dnf install -y docker
+dnf install -y docker jq
 systemctl enable --now docker
 
+# Configuracion del contenedor en archivos solo legibles por root (D-44).
+install -d -m 700 /etc/releasy
+umask 077
+
+# Variables de entorno del catalogo: llegan como JSON en base64 y se escriben como env-file.
+# Ningun valor pasa por el shell, asi que no puede inyectar comandos.
+echo '${env_vars_b64}' | base64 -d \
+  | jq -r 'to_entries[] | "\(.key)=\(.value | tostring | gsub("\n"; " "))"' > /etc/releasy/app.env
+
 %{ if enable_xray ~}
-# Daemon de X-Ray como contenedor auxiliar.
+# Daemon de X-Ray como contenedor auxiliar (imagen de la galeria publica de ECR).
 docker run -d --restart always --name xray-daemon \
   -p 2000:2000/udp \
-  amazon/aws-xray-daemon -o
+  public.ecr.aws/xray/aws-xray-daemon:latest -o
 %{ endif ~}
 
 %{ if container_image != "" ~}
@@ -18,15 +27,33 @@ docker run -d --restart always --name xray-daemon \
 aws ecr get-login-password --region ${aws_region} \
   | docker login --username AWS --password-stdin "$(echo "${container_image}" | cut -d/ -f1)"
 
+%{ if db_secret_arn != "" ~}
+# Credenciales de la base de datos (D-42): se leen de Secrets Manager y se escriben en un
+# archivo solo legible por root, que Docker pasa al contenedor. Asi no aparecen en el
+# user-data ni en la linea de comandos.
+SECRET=$(aws secretsmanager get-secret-value --region ${aws_region} \
+  --secret-id "${db_secret_arn}" --query SecretString --output text)
+{
+  echo "SPRING_DATASOURCE_URL=$(echo "$SECRET" | jq -r .jdbcUrl)"
+  echo "SPRING_DATASOURCE_USERNAME=$(echo "$SECRET" | jq -r .username)"
+  echo "SPRING_DATASOURCE_PASSWORD=$(echo "$SECRET" | jq -r .password)"
+} > /etc/releasy/db.env
+unset SECRET
+%{ endif ~}
+
 docker run -d --restart always --name app \
   -p ${container_port}:${container_port} \
+  --env-file /etc/releasy/app.env \
+%{ if db_secret_arn != "" ~}
+  --env-file /etc/releasy/db.env \
+%{ endif ~}
 %{ if log_group != "" ~}
   --log-driver=awslogs \
   --log-opt awslogs-region=${aws_region} \
   --log-opt awslogs-group=${log_group} \
+  --log-opt awslogs-create-group=true \
 %{ endif ~}
-  ${env_flags} \
-  ${container_image}
+  "${container_image}"
 %{ else ~}
 # Sin imagen configurada (caso de validacion): no se arranca ningun contenedor.
 echo "Sin container_image; la instancia queda lista pero sin aplicacion."

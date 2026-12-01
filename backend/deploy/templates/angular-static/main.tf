@@ -15,9 +15,9 @@ module "frontend" {
   tenant_slug = var.tenant_slug
   tags        = var.tags
 
-  enable_waf          = var.enable_waf
-  enable_alarms       = var.enable_alarms
-  enable_rum          = var.enable_rum
+  enable_waf          = var.waf
+  enable_alarms       = var.front_alarms
+  enable_rum          = var.front_rum
   custom_domain       = var.custom_domain
   domain_name         = var.domain_name
   acm_certificate_arn = var.acm_certificate_arn

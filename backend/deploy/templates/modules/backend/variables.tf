@@ -73,7 +73,8 @@ variable "detailed_monitoring" {
 # --- Opcion del catalogo: api_exposure (alb | api_gateway) ---
 variable "api_exposure" {
   description = <<-EOT
-    Punto de entrada de la API. "alb": el ALB es publico. "api_gateway": el ALB pasa a
+    Punto de entrada de la API. "alb": CloudFront (HTTPS) delante del ALB; el ALB solo
+    acepta peticiones de CloudFront con la cabecera secreta. "api_gateway": el ALB pasa a
     interno y API Gateway (HTTP API) se coloca delante con limite de peticiones.
   EOT
   type        = string
@@ -94,7 +95,7 @@ variable "api_throttle_rps" {
 
 # --- Opcion del catalogo: env_vars ---
 variable "env_vars" {
-  description = "Variables de entorno no sensibles que se pasan al contenedor."
+  description = "Variables de entorno no sensibles que se pasan al contenedor (quedan en el user-data: no sirven para secretos)."
   type        = map(string)
   default     = {}
 }
@@ -131,4 +132,37 @@ variable "enable_xray" {
   description = "Si es true, ejecuta tambien el daemon de X-Ray junto al contenedor."
   type        = bool
   default     = false
+}
+
+# --- Base de datos opcional (modulo database, D-42) ---
+variable "enable_database" {
+  description = "Si es true, las instancias leen las credenciales de db_secret_arn al arrancar y las pasan al contenedor como SPRING_DATASOURCE_*. Es un bool aparte porque el ARN no se conoce hasta el apply."
+  type        = bool
+  default     = false
+}
+
+variable "db_secret_arn" {
+  description = "ARN del secreto de Secrets Manager con las credenciales de la base de datos (salida secret_arn del modulo database)."
+  type        = string
+  default     = ""
+}
+
+# --- Entrada por CloudFront (D-44) ---
+variable "create_api_distribution" {
+  description = "Si es true (y api_exposure = alb), crea una distribucion de CloudFront delante del ALB para servir la API por HTTPS. En la plantilla combinada es false: la distribucion es la del front."
+  type        = bool
+  default     = false
+}
+
+# --- Instancias ---
+variable "root_volume_gb" {
+  description = "Tamano en GB del disco raiz (gp3 cifrado) de cada instancia."
+  type        = number
+  default     = 20
+}
+
+variable "ecr_images_to_keep" {
+  description = "Numero de imagenes que se conservan en el repositorio ECR (las mas antiguas caducan)."
+  type        = number
+  default     = 20
 }

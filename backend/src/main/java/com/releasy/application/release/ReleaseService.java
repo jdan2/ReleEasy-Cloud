@@ -13,8 +13,8 @@ import java.util.List;
  * Consulta de releases y transiciones de estado.
  *
  * <p>En modo mock, el orquestador simulado usa {@code markRunning/markSucceeded/markFailed}. En modo
- * real esas transiciones las escriben la máquina de estados y CodeBuild directamente en DynamoDB, y la
- * API solo usa {@link #markFailed} si no consigue arrancar la ejecución.
+ * real esas transiciones (y la URL de la app) las escribe la máquina de estados directamente en DynamoDB
+ * (D-44), y la API solo usa {@link #markFailed} si no consigue arrancar la ejecución.
  */
 public class ReleaseService {
 

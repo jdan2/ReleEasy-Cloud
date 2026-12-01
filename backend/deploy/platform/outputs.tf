@@ -18,13 +18,16 @@ output "codebuild_deploy_project" {
   value       = aws_codebuild_project.deploy.name
 }
 
-output "codebuild_role_arn" {
-  description = "ARN del rol de CodeBuild (el que asume ReleEasyDeployRole en la cuenta del cliente)."
-  value       = aws_iam_role.codebuild.arn
+output "codebuild_role_arns" {
+  description = "ARN de los roles de CodeBuild (build y deploy); los dos asumen ReleEasyDeployRole en la cuenta del cliente."
+  value = {
+    build  = aws_iam_role.codebuild_build.arn
+    deploy = aws_iam_role.codebuild_deploy.arn
+  }
 }
 
 output "role_template_url" {
-  description = "URL publica de la plantilla del rol del cliente. Es el RELEASY_ROLE_TEMPLATE_URL del backend."
+  description = "URL publica de la plantilla del rol del cliente. Es el RELEASY_AWS_ROLE_TEMPLATE_URL del backend."
   value       = "https://${aws_s3_bucket.public.bucket}.s3.${var.region}.amazonaws.com/${aws_s3_object.role_template.key}"
 }
 
