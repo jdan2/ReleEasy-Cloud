@@ -27,7 +27,7 @@ resource "aws_sns_topic_subscription" "email" {
 
 # --- Alarma de CPU del Auto Scaling Group ---
 resource "aws_cloudwatch_metric_alarm" "cpu" {
-  count               = var.enable_alarms && var.autoscaling_group_name != "" ? 1 : 0
+  count               = var.enable_alarms && var.monitor_backend ? 1 : 0
   alarm_name          = "${var.name_prefix}-cpu-alta"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 3
@@ -47,7 +47,7 @@ resource "aws_cloudwatch_metric_alarm" "cpu" {
 
 # --- Alarma de errores 5xx del ALB ---
 resource "aws_cloudwatch_metric_alarm" "errors_5xx" {
-  count               = var.enable_alarms && var.alb_arn_suffix != "" ? 1 : 0
+  count               = var.enable_alarms && var.monitor_backend ? 1 : 0
   alarm_name          = "${var.name_prefix}-5xx"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 2
@@ -67,7 +67,7 @@ resource "aws_cloudwatch_metric_alarm" "errors_5xx" {
 
 # --- Alarma de latencia del ALB ---
 resource "aws_cloudwatch_metric_alarm" "latency" {
-  count               = var.enable_alarms && var.alb_arn_suffix != "" ? 1 : 0
+  count               = var.enable_alarms && var.monitor_backend ? 1 : 0
   alarm_name          = "${var.name_prefix}-latencia"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 3

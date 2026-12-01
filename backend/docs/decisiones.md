@@ -537,3 +537,14 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
   - actualizar el stack del rol del cliente;
   - subir las plantillas a `develop`;
   - prueba real de `springboot-api`, `angular-springboot` y `postgresql`.
+
+## D-45 · Primera prueba real de springboot-api: alarmas del backend con un count conocido en el plan
+
+- **Contexto (2026-12-01):**
+  - se aplicó `platform/` en la cuenta `053214907144` (6 recursos creados, 6 modificados y 2 borrados) y se actualizó el stack `releasy-connection` del rol del cliente (nueva política `ReleEasy-Database`);
+  - en el primer release real de `springboot-api`, el build terminó bien: clonó un repo **privado** con el token de solo lectura y publicó la imagen en el ECR que crea el propio build. La máquina de estados marcó el release `FAILED` con el motivo correcto;
+  - el deploy falló en `terraform plan` con `Invalid count argument` en `modules/observability`.
+- **Causa:** las alarmas de 5xx y latencia usaban `count = var.enable_alarms && var.alb_arn_suffix != "" ? 1 : 0`. El sufijo del ARN del ALB no se conoce hasta crearlo, así que en el primer despliegue Terraform no puede calcular el `count`. `terraform validate` no lo detecta: solo aparece en el `plan`. En `angular-static` no pasaba porque no tiene ALB.
+- **Decisión:** nueva variable `monitor_backend` (bool, conocida en el plan) en `observability`. Las tres alarmas del backend (CPU, 5xx y latencia) dependen de `enable_alarms && monitor_backend`, y `springboot-api` y `angular-springboot` la ponen a `true`.
+- **Verificación:** `terraform plan` en local (estado local, sin `apply`) de `springboot-api` (por defecto, con base de datos y con API Gateway), `angular-springboot` con base de datos y `postgresql`. Todos correctos.
+- **Lección:** antes de una prueba real, ejecutar `terraform plan` además de `validate`.

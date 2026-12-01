@@ -90,6 +90,7 @@ module "observability" {
   enable_alarms      = var.backend_alarms
   notification_email = var.notification_email
 
+  monitor_backend        = true
   autoscaling_group_name = module.backend.autoscaling_group_name
   alb_arn_suffix         = module.backend.alb_arn_suffix
 }
