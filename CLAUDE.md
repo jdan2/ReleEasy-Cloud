@@ -13,17 +13,17 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 7. **Base de datos:** RDS PostgreSQL opcional en las plantillas con Spring Boot (D-42) y plantilla independiente `postgresql`, sin repositorio y con acceso por lista de IPs (D-43). Ambas del 2026-11-30; sustituyen a D-19.
 8. **Sin ECS Fargate ni SQS** (D-23): el backend Spring Boot corre en EC2 con Auto Scaling detrás de un ALB.
 
-## Estado (actualizado 2026-11-10)
+## Estado (actualizado 2026-12-01)
 
 | Pieza | Estado |
 |---|---|
 | 1. Estructura y dependencias | ✅ |
-| 2. Backend | ✅ **Completo; probado en modo real** (D-24 a D-27 y D-36; **70 pruebas**). Incluye login con JWT, GitHub App real, paquetes `infrastructure/entrypoints` (entrada) e `infrastructure/adapters` (salida) (D-27), y redespliegue `POST /api/apps/{id}/releases` (D-36). En modo `real` usa DynamoDB, STS y Step Functions de verdad. Falta: webhook con URL pública. |
-| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). Incluye botón "Redesplegar" y enlace *Quick-create* regional, que se desactiva si falta la URL de la plantilla. **55 pruebas** Vitest. |
-| 4. Terraform y pipelines | ✅ **Completa y validada; probada en AWS real solo con `angular-static`** (release `SUCCEEDED` y URL de CloudFront abierta; resultados en D-39, pasos en el runbook de `backend/deploy/README.md`). Las otras dos plantillas solo se validaron con `terraform validate`. Piezas: `bootstrap/releasy-deploy-role.yaml` (D-28 y D-38); plantillas `angular-static`, `springboot-api` y `angular-springboot` con los módulos `network`/`frontend`/`backend`/`observability` (D-29 a D-31); `platform/` (D-32 y D-35); y `pipelines/` (D-33, D-34 y D-37). **Falta** (D-39 y D-40): pasar las opciones del catálogo a Terraform; resolver el orden de ECR y el HTTPS de CloudFront hacia el ALB antes de probar las plantillas con backend; RUNNING y URL de la app en modo real; token de GitHub para repos privados. |
-| 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-40), `backend/docs/github-app.md`, `backend/deploy/README.md`, `frontend/README.md`, `SESION-Y-USUARIOS.md` y la memoria `TFM.docx`, con el **capítulo 4 reescrito el 2026-11-10**. Faltan el diagrama (Figura 3) y el README de puesta en marcha. |
+| 2. Backend | ✅ **Completo; probado en modo real** (D-24 a D-27, D-36 y D-41 a D-44; **79 pruebas**). Incluye login con JWT, GitHub App real, paquetes `infrastructure/entrypoints` (entrada) e `infrastructure/adapters` (salida) (D-27), y redespliegue `POST /api/apps/{id}/releases` (D-36). En modo `real` usa DynamoDB, STS y Step Functions de verdad (en local, con `aws login` y el módulo `signin`). Falta: webhook con URL pública. |
+| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). Incluye botón "Redesplegar" y enlace *Quick-create* regional, que se desactiva si falta la URL de la plantilla. **63 pruebas** Vitest. |
+| 4. Terraform y pipelines | ✅ **Probada en AWS real** con `angular-static` (10-11), `springboot-api`, `angular-springboot` y `springboot-api` con base de datos (01-12; D-45 y D-46). `postgresql` falló por `VpcLimitExceeded` y está pendiente de repetir. Cuatro plantillas y módulos `network`/`frontend`/`backend`/`observability`/`database`; `platform/` con roles separados de build y deploy; `pipelines/` con la máquina de estados escribiendo RUNNING/URL/FAILED. |
+| 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-46), `backend/docs/github-app.md`, `backend/deploy/README.md`, `frontend/README.md`, `SESION-Y-USUARIOS.md` y la memoria `TFM.docx`, con el **capítulo 4 actualizado el 2026-12-01**. Faltan el diagrama (Figura 3) y el README de puesta en marcha. |
 
-## Sesión del 2026-11-30 (sin commit todavía)
+## Sesión del 2026-11-30 (commit `f42ed96`, ya en `develop` y `main`)
 
 - **D-41 (L-01 resuelto en código):** las opciones del catálogo llegan a Terraform. Variable = clave del catálogo; `OPTIONS_JSON` → `releasy.auto.tfvars.json`, filtrado de reservadas. Se corrigió además que el Deploy no recibía `COMMIT_SHA`. Los `select` se validan contra sus opciones (portal y API).
 - **D-42:** módulo `templates/modules/database` (RDS PostgreSQL 16) y grupo "Base de datos" en `springboot-api` y `angular-springboot`; credenciales en Secrets Manager → `SPRING_DATASOURCE_*`; nueva política `ReleEasy-Database` en el rol del cliente; costes de RDS en el estimador. Pruebas: 58 (portal) y 83 (API).
@@ -52,12 +52,24 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
     - `SecurityHeadersPolicy` y límite por IP en el WAF.
   - La máquina de estados tiene **una sola copia**: `platform/stepfunctions.tf` carga `state-machine.asl.json` con `templatefile`.
 - **Validado:** `terraform validate` correcto en las 4 plantillas y en `platform/`. Pruebas: **63 (portal) y 79 (API)**. Las cifras anteriores de la API (83 y 87) sumaban informes viejos de `target/`: hay que contar con el directorio limpio.
-- **Pendiente** (todo con confirmación):
-  - `apply` de `platform/`: roles nuevos y máquina de estados;
-  - actualizar el stack del rol del cliente;
-  - subir las plantillas a `develop`, porque el deploy las clona de ahí;
-  - prueba real de `springboot-api`, `angular-springboot` y `postgresql`;
-  - registrar D-41 a D-44 en el capítulo 4 del TFM.
+
+## Sesión del 2026-12-01 (segunda prueba real; ver D-45 y D-46)
+
+- **AWS real en este Mac:** perfil `releasy` creado con `aws login`. Ojo: se entró como **root**; conviene repetirlo con el usuario IAM (root no puede hacer `sts:AssumeRole`). `backend/.env` está en **modo real** (cuenta `053214907144`, `us-east-1`, `AWS_PROFILE=releasy`, ARN de la máquina de estados y URL de la plantilla). Arrancar la API sin `mock-fast`. Las credenciales caducan pronto: para operaciones largas, `eval "$(aws configure export-credentials --profile releasy --format env)"` justo antes.
+- **La cuenta `053214907144` es del usuario** (Fabián); está en el **plan gratuito de AWS**. El compañero desplegó ahí la plataforma y el stack `releasy-connection`.
+- **Plataforma:** su estado local se copió del PC del compañero a `backend/deploy/platform/` (`terraform.tfstate`, `.backup` y `terraform.tfvars`, todos ignorados), con `backend_override.tf` (estado local). Se aplicó desde este Mac con Terraform 1.16.6 (el compañero usaba 1.11.2): a partir de ahora, aplicar la plataforma desde aquí.
+- **Portal en modo real:** se entra con el usuario del cliente «pragka» del compañero (tenant `t-82052b2fe9`, AWS y GitHub conectados; pedirle la contraseña). También existe el cliente «MarmoTesting» de Fabián, sin conectar. Administrador: `admin` y la contraseña de `backend/.env`.
+- **Repos de prueba privados** (cuenta `Marmolito`, copia local en `../releasy-demos/`): `releasy-demo-angular`, `releasy-demo-api`, `releasy-demo-fullstack` y `releasy-demo-api-db` (con `/api/db`).
+- **Resultados:**
+  - `springboot-api`, `angular-springboot` y `springboot-api` con base de datos: `SUCCEEDED`;
+  - en el plan gratuito, la base de datos requiere **1 día** de copias;
+  - `postgresql`: `VpcLimitExceeded` (límite de 5 VPC).
+- **Limpieza:** se destruyeron las 6 apps (195 recursos), la instantánea final y restos antiguos. Quedan la plataforma y el rol. Las apps siguen en el portal: **no redesplegarlas**.
+- **Pendiente:**
+  - repetir `postgresql` (ahora hay VPC libres) y probar la conexión con TLS y lista de IP (con Docker: `postgres:16` + `psql`);
+  - TFM: capturas en los marcadores amarillos «(Imagen: …)», coste real (Cost Explorer) y Figura 3;
+  - mejoras opcionales (L-16, L-17, L-19 y oportunidades del 4.2.14);
+  - el compañero debe aceptar o rechazar los cambios marcados de los capítulos 1 a 3.
 
 ## Dónde retomar (sesión del 2026-11-10)
 
@@ -77,17 +89,7 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 - `.env.example`: la URL de la plantilla va en **`RELEASY_AWS_ROLE_TEMPLATE_URL`**; `RELEASY_ROLE_TEMPLATE_URL` no se lee.
 - `DEPENDENCIAS.txt`: completadas las secciones 5 (IaC) y 6 (servicios de AWS).
 
-**`.env` para AWS real:** el compañero pasó uno, que está en `~/Downloads/.env`. Es igual al `backend/.env` actual, pero con:
-- `RELEASY_AWS_MODE=real`;
-- la cuenta de la plataforma `053214907144` (es del usuario, Fabián; el compañero desplegó ahí la plataforma y el stack `releasy-connection`; `us-east-1`);
-- `AWS_PROFILE=releasy`.
-
-Problemas de ese archivo:
-- usa `RELEASY_ROLE_TEMPLATE_URL`, que hay que renombrar a `RELEASY_AWS_ROLE_TEMPLATE_URL`;
-- `SPRING_PROFILES_ACTIVE = mock-fast` lleva espacios y rompe `source`;
-- en este Mac **no hay ningún perfil de AWS** (ni `~/.aws/config` ni `~/.aws/credentials`).
-
-Todavía no se ha copiado a `backend/.env`.
+**`.env` para AWS real:** ya aplicado en `backend/.env` el 2026-12-01 (ver la sesión del 2026-12-01). El de `~/Downloads/.env` ya no hace falta.
 
 **Disco:** resuelto (28 GB libres el 2026-11-30).
 
@@ -129,7 +131,7 @@ Todavía no se ha copiado a `backend/.env`.
 - Nunca guardar secretos en el repo: usar variables de entorno, `.env.example` y Secrets Manager en AWS.
 - En la raíz solo están `frontend/` y `backend/`, más `DEPENDENCIAS.txt`, `SESION-Y-USUARIOS.md` (dónde se guardan usuarios y sesión), `TFM.docx` y `PLANTILLA.docx` (memoria del TFM y plantilla de UNIR, versionadas para el compañero), `CLAUDE.md`, `.gitignore` y `.vscode/` (D-13).
 - **Memoria del TFM:** al terminar cada fase, registrar lo hecho en el capítulo 4 de `TFM.docx` (en español, tono académico). Los capítulos 1 a 3 los escriben los autores: no tocarlos sin que lo pidan. No hay pandoc ni LibreOffice: se edita el XML y se valida con el skill docx.
-- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-46**).
+- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-47**).
 - **Registrar toda dependencia, herramienta, extensión, provider de Terraform o imagen base en `DEPENDENCIAS.txt`** (con versión, ámbito, forma de instalación y fecha) y añadir una línea al historial del final.
 - El usuario suele tener su propio `ng serve` en el puerto 4200: hacer las pruebas en otro puerto y no matar su proceso. Excepción: para probar la GitHub App, el portal tiene que estar en el 4200 (Callback URL).
 

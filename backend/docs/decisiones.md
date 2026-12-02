@@ -548,3 +548,20 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
 - **Decisión:** nueva variable `monitor_backend` (bool, conocida en el plan) en `observability`. Las tres alarmas del backend (CPU, 5xx y latencia) dependen de `enable_alarms && monitor_backend`, y `springboot-api` y `angular-springboot` la ponen a `true`.
 - **Verificación:** `terraform plan` en local (estado local, sin `apply`) de `springboot-api` (por defecto, con base de datos y con API Gateway), `angular-springboot` con base de datos y `postgresql`. Todos correctos.
 - **Lección:** antes de una prueba real, ejecutar `terraform plan` además de `validate`.
+
+## D-46 · Segunda prueba real completa: plantillas con backend y base de datos, límites de la cuenta y limpieza
+
+- **Contexto (2026-12-01):** tras D-45, se probaron en AWS real (cuenta `053214907144`, `us-east-1`) el resto de plantillas con código, con cuatro repositorios privados de prueba de la cuenta GitHub del autor: `releasy-demo-angular`, `releasy-demo-api`, `releasy-demo-fullstack` y `releasy-demo-api-db` (Spring Boot con un endpoint `/api/db`).
+- **Resultados:**
+  - `springboot-api`: `SUCCEEDED` al tercer release (D-45 y el rol de servicio de Auto Scaling, más abajo). `/api/hello` respondió por CloudFront → ALB → EC2.
+  - `angular-springboot`: `SUCCEEDED` al primer intento. La página obtuvo `/api/hello` por el mismo dominio, lo que valida la cabecera secreta entre CloudFront y el ALB.
+  - `springboot-api` con base de datos: `SUCCEEDED` al segundo intento. `/api/db` devolvió PostgreSQL 16.13, `ssl: true` y un contador de visitas creciente.
+  - `postgresql`: `FAILED` por `VpcLimitExceeded`; queda pendiente de repetir.
+- **Problemas y decisiones:**
+  - **Plan gratuito de AWS:** RDS rechazó la retención de copias de 7 días (`FreeTierRestrictionError`). Se mantiene el valor por defecto, adecuado para cuentas de pago, y se documenta que en el plan gratuito hay que elegir 1 día (limitación L-19 del TFM). Alternativa descartada por ahora: cambiar el valor por defecto a 1 día, que reduce la protección en cuentas de pago.
+  - **Límite de 5 VPC por región:** cada app con backend crea su propia VPC (limitación L-15). Se documenta; compartir la red queda como oportunidad de crecimiento.
+  - **Rol de servicio de Auto Scaling:** en el primer ASG de la cuenta, AWS creó `AWSServiceRoleForAutoScaling` y lo usó antes de que se propagara. Terraform abortó y bastó con redesplegar (L-16).
+  - **502 transitorio** tras el `SUCCEEDED`, mientras arranca la instancia nueva (L-17).
+  - **API local en modo real con `aws login`:** se añadió `software.amazon.awssdk:signin` al `pom.xml`. Sus credenciales caducan pronto: un `destroy` con RDS se interrumpió (`ExpiredToken`) y se recuperó con `terraform state push errored.tfstate` y `force-unlock` (procedimiento en `backend/deploy/README.md`).
+- **Limpieza:** se destruyeron las seis apps de prueba (195 recursos) con `terraform destroy`, usando su estado en S3 y sus opciones guardadas. También se borraron la instantánea final de RDS y dos restos de una prueba de noviembre (un bucket vacío y un tema SNS del cliente `t-63a83f9ede`). Se conservan la plataforma y el stack `releasy-connection`, cuyo coste en reposo es casi nulo. Las apps siguen en la tabla `releasy-apps`, porque el portal no permite borrarlas; **no hay que redesplegarlas**, porque volverían a crear su infraestructura.
+- **Documentación:** el capítulo 4 del TFM se actualizó (Tablas 20 y 21, L-14 a L-19, apartados 4.2.11 y 4.2.14), y también `backend/deploy/README.md` (limitaciones y recuperación de un `destroy` interrumpido).

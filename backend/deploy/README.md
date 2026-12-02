@@ -334,7 +334,27 @@ el bloqueo del estado, y el token para repositorios privados. Siguen vigentes:
 - **Configuración:** la URL de la plantilla del rol va en `RELEASY_AWS_ROLE_TEMPLATE_URL` (con
   `AWS_`); si no, el portal desactiva el botón *Quick-create*.
 
-La lista completa de deuda técnica está en D-39, D-40 y D-44 (y en la Tabla 17 del TFM).
+Observadas en la segunda prueba real (01/12/2026, D-45 y D-46):
+
+- **Plan gratuito de AWS:** RDS rechaza la retención de copias por defecto (7 días) con
+  `FreeTierRestrictionError`. En esas cuentas, elegir **1 día** de copias, `db.t4g.micro` y sin
+  Multi-AZ.
+- **Límite de 5 VPC por región:** cada app con backend (y `postgresql`) crea su propia VPC; con la
+  predeterminada, la quinta app falla con `VpcLimitExceeded`. Destruir las apps que no se usen o
+  pedir más cupo en *Service Quotas* (también hay 5 IP elásticas, una por NAT).
+- **Primer Auto Scaling Group de la cuenta:** AWS crea el rol de servicio
+  `AWSServiceRoleForAutoScaling` y lo usa antes de que se propague; Terraform aborta con
+  `Access denied`. Basta con **Redesplegar** (pasa una sola vez por cuenta).
+- **502 tras el `SUCCEEDED`:** el release termina antes de que el ALB vea sana la instancia nueva;
+  durante 1 o 2 minutos la URL responde 502.
+- **API en local en modo real con `aws login`:** el SDK de Java necesita el módulo
+  `software.amazon.awssdk:signin` (ya en el `pom.xml`). Esas credenciales caducan pronto; para
+  operaciones largas (un `destroy` con RDS) exportarlas justo antes:
+  `eval "$(aws configure export-credentials --profile releasy --format env)"`.
+- **Verificar la conexión con AWS** (`sts:AssumeRole`) no funciona con el usuario **root**: usar un
+  usuario IAM.
+
+La lista completa de deuda técnica está en D-39, D-40, D-44 y D-46 (y en la Tabla 17 del TFM).
 
 ## Runbook de desmontaje
 
@@ -356,7 +376,25 @@ AWS de la prueba. Los comandos destruyen recursos reales: revisar el `plan` y la
 
    Si las credenciales locales no son las del rol del cliente, pasar también
    `-var "tenant_role_arn=<ARN_ROL>"` y `-var "external_id=<EXTERNAL_ID>"` (D-37).
-   Repetir con la plantilla que corresponda a cada app.
+   Repetir con la plantilla que corresponda a cada app. En las plantillas con backend hay que
+   pasar además `-var "container_image=<cualquier valor>"`, y conviene reutilizar las opciones de
+   la app (campo `optionsJson` de la tabla `releasy-apps`) como `releasy.auto.tfvars.json`, con el
+   mismo filtro que `buildspec-deploy.yml`, para que la configuración coincida con lo desplegado.
+
+   **Si el `destroy` se interrumpe** (por ejemplo, porque caducan las credenciales mientras se
+   borra RDS), Terraform deja el estado en `errored.tfstate` y el bloqueo puesto. Con credenciales
+   nuevas:
+
+   ```bash
+   LOCK_ID=$(aws s3 cp s3://releasy-state-<ID_CUENTA>/tenants/<tenant>/<app>/terraform.tfstate.tflock - | jq -r .ID)
+   terraform state push -lock=false errored.tfstate
+   terraform force-unlock -force "$LOCK_ID"
+   aws rds wait db-instance-deleted --db-instance-identifier <instancia>   # si se estaba borrando RDS
+   terraform destroy ...   # mismos argumentos: solo quedan los recursos pendientes
+   ```
+
+   Las apps con base de datos dejan una **instantánea final** (`<instancia>-final`); borrarla con
+   `aws rds delete-db-snapshot` si no se necesita.
 
 2. **Borrar el stack de CloudFormation del rol** (`ReleEasy-DeployRole`), desde la consola
    o con `aws cloudformation delete-stack --stack-name ReleEasy-DeployRole`. Debe ir después
@@ -387,7 +425,9 @@ AWS de la prueba. Los comandos destruyen recursos reales: revisar el `plan` y la
 
 ## Costes y riesgos
 
-- **Coste:** la cuenta de prueba no tenía free tier. La plataforma parada cuesta casi nada
+- **Coste:** la cuenta de prueba está en el plan gratuito de AWS (lo que limita RDS; ver arriba).
+  Cada app con backend cuesta unos 2 o 3 USD al día (NAT ~1, ALB ~0,55, EC2 y, con base de
+  datos, RDS ~0,5). La plataforma parada cuesta casi nada
   (DynamoDB bajo demanda; CodeBuild y Step Functions por uso). `angular-static` cuesta
   céntimos (CloudFront incluye 1 TB gratuito de transferencia). WAF tiene cargo mensual
   fijo. El NAT Gateway (~1 USD/día) encarece `springboot-api` y `angular-springboot`.
