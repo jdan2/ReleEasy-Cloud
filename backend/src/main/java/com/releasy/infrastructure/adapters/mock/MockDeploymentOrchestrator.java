@@ -2,6 +2,7 @@ package com.releasy.infrastructure.adapters.mock;
 
 import com.releasy.application.port.DeploymentOrchestrator;
 import com.releasy.application.release.ReleaseService;
+import com.releasy.domain.app.DashboardRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
@@ -35,23 +36,28 @@ public class MockDeploymentOrchestrator implements DeploymentOrchestrator {
     private final Clock clock;
     private final Duration startDelay;
     private final Duration duration;
+    private final String region;
 
     public MockDeploymentOrchestrator(TaskScheduler scheduler, ReleaseService releaseService, Clock clock,
-                                      Duration startDelay, Duration duration) {
+                                      Duration startDelay, Duration duration, String region) {
         this.scheduler = scheduler;
         this.releaseService = releaseService;
         this.clock = clock;
         this.startDelay = startDelay;
         this.duration = duration;
+        this.region = region;
     }
 
     @Override
     public void startDeployment(DeploymentRequest request) {
         Instant runningAt = clock.instant().plus(startDelay);
-        scheduler.schedule(() -> safely(request, () -> releaseService.markRunning(request.appId(), request.releaseId())),
-                runningAt);
-        scheduler.schedule(() -> safely(request, () -> finish(request)), runningAt.plus(duration));
+        scheduler.schedule(() -> safely(request, () -> start(request, runningAt.plus(duration))), runningAt);
         log.info("[mock] Ejecución simulada {} programada para la aplicación {}", request.releaseId(), request.appId());
+    }
+
+    private void start(DeploymentRequest request, Instant finishAt) {
+        releaseService.markRunning(request.appId(), request.releaseId());
+        scheduler.schedule(() -> safely(request, () -> finish(request)), finishAt);
     }
 
     private void finish(DeploymentRequest request) {
@@ -59,7 +65,8 @@ public class MockDeploymentOrchestrator implements DeploymentOrchestrator {
             releaseService.markFailed(request.appId(), request.releaseId(),
                     "Fallo simulado en el build: el mensaje del commit contiene " + FAIL_MARKER);
         } else {
-            releaseService.markSucceeded(request.appId(), request.releaseId(), fakeCloudFrontUrl(request));
+            DashboardRef dashboard = new DashboardRef(fakeDashboardName(request), region, request.accountId());
+            releaseService.markSucceeded(request.appId(), request.releaseId(), fakeCloudFrontUrl(request), dashboard);
         }
     }
 
@@ -71,12 +78,23 @@ public class MockDeploymentOrchestrator implements DeploymentOrchestrator {
         }
     }
 
+    /** Nombre de dashboard estable y compatible con el modulo Terraform. */
+    private static String fakeDashboardName(DeploymentRequest request) {
+        String identity = request.tenantId() + "-" + request.appName();
+        String hash = sha256(request.tenantId() + "/" + request.appName()).substring(0, 12);
+        return "releasy-" + identity.substring(0, Math.min(identity.length(), 233)) + "-" + hash;
+    }
+
     /** URL estable por aplicación, con el formato de un dominio de CloudFront. */
     private static String fakeCloudFrontUrl(DeploymentRequest request) {
+        return "https://d" + sha256(request.tenantId() + "/" + request.appId()).substring(0, 13)
+                + ".cloudfront.net";
+    }
+
+    private static String sha256(String value) {
         try {
-            byte[] hash = MessageDigest.getInstance("SHA-256")
-                    .digest((request.tenantId() + "/" + request.appId()).getBytes(StandardCharsets.UTF_8));
-            return "https://d" + HexFormat.of().formatHex(hash).substring(0, 13) + ".cloudfront.net";
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

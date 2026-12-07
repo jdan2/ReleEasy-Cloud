@@ -3,6 +3,7 @@ package com.releasy.application.release;
 import com.releasy.application.shared.NotFoundException;
 import com.releasy.domain.app.App;
 import com.releasy.domain.app.AppRepository;
+import com.releasy.domain.app.DashboardRef;
 import com.releasy.domain.release.Release;
 import com.releasy.domain.release.ReleaseRepository;
 
@@ -37,10 +38,10 @@ public class ReleaseService {
         return releases.save(get(appId, releaseId).start(clock.instant()));
     }
 
-    /** Marca el release como correcto y fija la URL real como URL pública de la aplicación. */
-    public Release markSucceeded(String appId, String releaseId, String url) {
+    /** Marca el release como correcto y fija juntos la URL y el dashboard de la aplicación. */
+    public Release markSucceeded(String appId, String releaseId, String url, DashboardRef dashboard) {
         Release release = releases.save(get(appId, releaseId).succeed(url, clock.instant()));
-        apps.findById(appId).ifPresent(app -> saveUrlIfChanged(app, url));
+        apps.findById(appId).ifPresent(app -> saveDeploymentResultIfChanged(app, url, dashboard));
         return release;
     }
 
@@ -52,9 +53,9 @@ public class ReleaseService {
         return releases.findById(appId, releaseId).orElseThrow(() -> new NotFoundException("Release", releaseId));
     }
 
-    private void saveUrlIfChanged(App app, String url) {
-        if (url != null && !url.equals(app.url())) {
-            apps.save(app.withUrl(url, clock.instant()));
+    private void saveDeploymentResultIfChanged(App app, String url, DashboardRef dashboard) {
+        if (url != null && (!url.equals(app.url()) || !dashboard.equals(app.dashboard()))) {
+            apps.save(app.withDeploymentResult(url, dashboard, clock.instant()));
         }
     }
 }

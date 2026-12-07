@@ -50,7 +50,7 @@ class GithubWebhookServiceTest {
                 "arn:aws:iam::123456789012:role/ReleEasyDeployRole", "123456789012", clock.instant()), clock.instant());
         tenants.save(tenant);
         apps.save(new App("a-1", "t-1", "tienda", "springboot-api", "acme/tienda", "master",
-                Map.of("instance_type", "t3.small"), Map.of(), "https://tienda-acme.apps.releasy.local",
+                Map.of("instance_type", "t3.small"), Map.of(), "https://tienda-acme.apps.releasy.local", null,
                 clock.instant(), clock.instant()));
     }
 

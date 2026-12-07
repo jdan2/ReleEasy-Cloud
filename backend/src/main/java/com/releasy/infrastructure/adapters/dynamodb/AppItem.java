@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.releasy.domain.app.App;
+import com.releasy.domain.app.DashboardRef;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSecondaryPartitionKey;
@@ -30,6 +33,7 @@ public class AppItem {
     public static final String REPOSITORY_INDEX = "repository-index";
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(AppItem.class);
 
     private String appId;
     private String tenantId;
@@ -40,6 +44,9 @@ public class AppItem {
     private String optionsJson;
     private String usageJson;
     private String url;
+    private String dashboardName;
+    private String dashboardRegion;
+    private String dashboardAccountId;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -54,6 +61,11 @@ public class AppItem {
         item.optionsJson = write(a.options());
         item.usageJson = write(a.usage());
         item.url = a.url();
+        if (a.dashboard() != null) {
+            item.dashboardName = a.dashboard().dashboardName();
+            item.dashboardRegion = a.dashboard().region();
+            item.dashboardAccountId = a.dashboard().accountId();
+        }
         item.createdAt = a.createdAt();
         item.updatedAt = a.updatedAt();
         return item;
@@ -62,7 +74,20 @@ public class AppItem {
     public App toDomain() {
         return new App(appId, tenantId, name, templateId, repository, branch,
                 read(optionsJson, new TypeReference<Map<String, Object>>() { }),
-                read(usageJson, new TypeReference<Map<String, Double>>() { }), url, createdAt, updatedAt);
+                read(usageJson, new TypeReference<Map<String, Double>>() { }), url, dashboardRef(),
+                createdAt, updatedAt);
+    }
+
+    private DashboardRef dashboardRef() {
+        if (dashboardName == null && dashboardRegion == null && dashboardAccountId == null) {
+            return null;
+        }
+        try {
+            return new DashboardRef(dashboardName, dashboardRegion, dashboardAccountId);
+        } catch (IllegalArgumentException e) {
+            log.warn("Referencia de dashboard incompleta o invalida para la aplicacion {}", appId);
+            return null;
+        }
     }
 
     private static String write(Map<String, ?> value) {
@@ -110,6 +135,15 @@ public class AppItem {
 
     public String getUrl() { return url; }
     public void setUrl(String url) { this.url = url; }
+
+    public String getDashboardName() { return dashboardName; }
+    public void setDashboardName(String dashboardName) { this.dashboardName = dashboardName; }
+
+    public String getDashboardRegion() { return dashboardRegion; }
+    public void setDashboardRegion(String dashboardRegion) { this.dashboardRegion = dashboardRegion; }
+
+    public String getDashboardAccountId() { return dashboardAccountId; }
+    public void setDashboardAccountId(String dashboardAccountId) { this.dashboardAccountId = dashboardAccountId; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

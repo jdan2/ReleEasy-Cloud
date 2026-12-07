@@ -1,7 +1,21 @@
 {
   "Comment": "Despliegue de un release de ReleEasy: RUNNING -> [build] -> deploy -> SUCCEEDED, o FAILED si algo falla. La entrada es el DeploymentRequest serializado por la API. platform/stepfunctions.tf carga este archivo con templatefile (nombres de proyectos y tablas).",
-  "StartAt": "MarkRunning",
+  "StartAt": "RouteExecution",
   "States": {
+    "RouteExecution": {
+      "Type": "Choice",
+      "Comment": "Las ejecuciones hijas solo parsean el resultado JSON; las ejecuciones normales despliegan el release.",
+      "Choices": [
+        {
+          "And": [
+            { "Variable": "$.parseOnly", "IsPresent": true },
+            { "Variable": "$.parseOnly", "BooleanEquals": true }
+          ],
+          "Next": "ParseDeployResult"
+        }
+      ],
+      "Default": "MarkRunning"
+    },
     "MarkRunning": {
       "Type": "Task",
       "Comment": "El release pasa de PENDING a RUNNING al arrancar el pipeline.",
@@ -82,24 +96,101 @@
           { "Name": "DIST_ARTIFACT_KEY", "Value.$": "States.Format('artifacts/{}/{}/{}/dist.tgz', $.tenantId, $.appId, $.releaseId)" }
         ]
       },
-      "Comment": "El deploy exporta una sola variable, APP_URL (salida url de Terraform).",
-      "ResultSelector": { "url.$": "$.Build.ExportedEnvironmentVariables[0].Value" },
-      "ResultPath": "$.deploy",
-      "Next": "SaveAppUrl",
+      "Comment": "El deploy exporta un unico DEPLOY_RESULT_JSON.",
+      "ResultSelector": { "exported.$": "$.Build.ExportedEnvironmentVariables" },
+      "ResultPath": "$.deployExport",
+      "Next": "ValidateDeployResult",
       "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "DeployFailed" }]
     },
-    "SaveAppUrl": {
+    "ValidateDeployResult": {
+      "Type": "Choice",
+      "Comment": "Exige exactamente un resultado exportado, con el nombre y valor acordados.",
+      "Choices": [
+        {
+          "And": [
+            { "Variable": "$.deployExport.exported[0].Name", "IsPresent": true },
+            { "Variable": "$.deployExport.exported[0].Name", "StringEquals": "DEPLOY_RESULT_JSON" },
+            { "Variable": "$.deployExport.exported[0].Value", "IsPresent": true },
+            { "Variable": "$.deployExport.exported[0].Value", "IsString": true },
+            { "Not": { "Variable": "$.deployExport.exported[0].Value", "StringEquals": "" } },
+            { "Variable": "$.deployExport.exported[1]", "IsPresent": false }
+          ],
+          "Next": "ParseDeployResultSafely"
+        }
+      ],
+      "Default": "DeployFailed"
+    },
+    "ParseDeployResultSafely": {
       "Type": "Task",
-      "Comment": "La URL real (CloudFront, API Gateway o la cadena de conexion) sustituye a la provisional de la app.",
+      "Comment": "Una ejecucion hija aísla States.StringToJson; cualquier JSON malformado vuelve como fallo capturable.",
+      "Resource": "arn:aws:states:::states:startExecution.sync:2",
+      "Parameters": {
+        "StateMachineArn": "${state_machine_arn}",
+        "Input": {
+          "parseOnly": true,
+          "deployResultJson.$": "$.deployExport.exported[0].Value",
+          "AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$": "$$.Execution.Id"
+        }
+      },
+      "ResultSelector": { "result.$": "$.Output" },
+      "ResultPath": "$.deploy",
+      "Next": "SaveDeploymentResult",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "DeployFailed" }]
+    },
+    "ParseDeployResult": {
+      "Type": "Pass",
+      "Comment": "Solo se ejecuta dentro del flujo hijo, que convierte cualquier error de parseo en un fallo capturable por el padre.",
+      "Parameters": { "result.$": "States.StringToJson($.deployResultJson)" },
+      "ResultPath": "$.deploy",
+      "Next": "ValidateParsedDeployResult"
+    },
+    "ValidateParsedDeployResult": {
+      "Type": "Choice",
+      "Comment": "Valida que el JSON contenga exactamente los tres campos no vacios requeridos.",
+      "Choices": [
+        {
+          "And": [
+            { "Variable": "$.deploy.result.url", "IsPresent": true },
+            { "Variable": "$.deploy.result.url", "IsString": true },
+            { "Not": { "Variable": "$.deploy.result.url", "StringEquals": "" } },
+            { "Variable": "$.deploy.result.dashboardName", "IsPresent": true },
+            { "Variable": "$.deploy.result.dashboardName", "IsString": true },
+            { "Not": { "Variable": "$.deploy.result.dashboardName", "StringEquals": "" } },
+            { "Variable": "$.deploy.result.dashboardRegion", "IsPresent": true },
+            { "Variable": "$.deploy.result.dashboardRegion", "IsString": true },
+            { "Not": { "Variable": "$.deploy.result.dashboardRegion", "StringEquals": "" } }
+          ],
+          "Next": "ReturnParsedDeployResult"
+        }
+      ],
+      "Default": "InvalidDeployResult"
+    },
+    "ReturnParsedDeployResult": {
+      "Type": "Pass",
+      "InputPath": "$.deploy.result",
+      "Next": "ParsedDeployResult"
+    },
+    "ParsedDeployResult": { "Type": "Succeed" },
+    "InvalidDeployResult": {
+      "Type": "Fail",
+      "Error": "InvalidDeployResult",
+      "Cause": "DEPLOY_RESULT_JSON no contiene url, dashboardName y dashboardRegion validos."
+    },
+    "SaveDeploymentResult": {
+      "Type": "Task",
+      "Comment": "Guarda URL y referencia completa del dashboard en una unica actualizacion antes del exito.",
       "Resource": "arn:aws:states:::dynamodb:updateItem",
       "Parameters": {
         "TableName": "${apps_table}",
         "Key": { "appId": { "S.$": "$.appId" } },
-        "UpdateExpression": "SET #u = :u, updatedAt = :t",
+        "UpdateExpression": "SET #u = :u, dashboardName = :dn, dashboardRegion = :dr, dashboardAccountId = :da, updatedAt = :t",
         "ConditionExpression": "attribute_exists(appId)",
         "ExpressionAttributeNames": { "#u": "url" },
         "ExpressionAttributeValues": {
-          ":u": { "S.$": "$.deploy.url" },
+          ":u": { "S.$": "$.deploy.result.url" },
+          ":dn": { "S.$": "$.deploy.result.dashboardName" },
+          ":dr": { "S.$": "$.deploy.result.dashboardRegion" },
+          ":da": { "S.$": "$.accountId" },
           ":t": { "S.$": "$$.State.EnteredTime" }
         }
       },
@@ -117,7 +208,7 @@
         "ExpressionAttributeNames": { "#s": "status", "#u": "url" },
         "ExpressionAttributeValues": {
           ":ok": { "S": "SUCCEEDED" },
-          ":u": { "S.$": "$.deploy.url" },
+          ":u": { "S.$": "$.deploy.result.url" },
           ":t": { "S.$": "$$.State.EnteredTime" }
         }
       },
@@ -127,19 +218,19 @@
     },
     "BuildFailed": {
       "Type": "Pass",
-      "Result": { "message": "La construcción falló (clonado, compilación, pruebas o imagen Docker). Revisa los logs de CodeBuild del proyecto releasy-build." },
+      "Result": { "message": "La construccion fallo (clonado, compilacion, pruebas o imagen Docker). Revisa los logs de CodeBuild del proyecto releasy-build." },
       "ResultPath": "$.failure",
       "Next": "MarkFailed"
     },
     "DeployFailed": {
       "Type": "Pass",
-      "Result": { "message": "El despliegue con Terraform falló. Revisa los logs de CodeBuild del proyecto releasy-deploy." },
+      "Result": { "message": "El despliegue con Terraform fallo o devolvio un resultado invalido. Revisa los logs de CodeBuild del proyecto releasy-deploy." },
       "ResultPath": "$.failure",
       "Next": "MarkFailed"
     },
     "PipelineFailed": {
       "Type": "Pass",
-      "Result": { "message": "El pipeline falló antes de terminar. Revisa la ejecución de Step Functions." },
+      "Result": { "message": "El pipeline fallo antes de terminar. Revisa la ejecucion de Step Functions." },
       "ResultPath": "$.failure",
       "Next": "MarkFailed"
     },
@@ -165,9 +256,7 @@
       "Next": "Failed",
       "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.markFailedError", "Next": "Failed" }]
     },
-    "Succeeded": {
-      "Type": "Succeed"
-    },
+    "Succeeded": { "Type": "Succeed" },
     "Failed": {
       "Type": "Fail",
       "Error": "DeploymentFailed",

@@ -17,6 +17,7 @@ import java.util.Map;
  * @param options    componentes opcionales elegidos (claves de la plantilla); serán variables de Terraform
  * @param usage      uso estimado indicado por el cliente (para la estimación de costes)
  * @param url        URL pública: provisional al crearla y real tras el primer despliegue correcto
+ * @param dashboard  referencia nullable al dashboard creado con el despliegue
  */
 public record App(
         String id,
@@ -28,6 +29,7 @@ public record App(
         Map<String, Object> options,
         Map<String, Double> usage,
         String url,
+        DashboardRef dashboard,
         Instant createdAt,
         Instant updatedAt) {
 
@@ -36,8 +38,9 @@ public record App(
         usage = Map.copyOf(usage);
     }
 
-    public App withUrl(String newUrl, Instant now) {
-        return new App(id, tenantId, name, templateId, repository, branch, options, usage, newUrl, createdAt, now);
+    public App withDeploymentResult(String newUrl, DashboardRef newDashboard, Instant now) {
+        return new App(id, tenantId, name, templateId, repository, branch, options, usage,
+                newUrl, newDashboard, createdAt, now);
     }
 
     public boolean hasRepository() {

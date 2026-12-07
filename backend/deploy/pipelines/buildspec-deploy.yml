@@ -4,8 +4,8 @@ version: 0.2
 # Fase de despliegue (proyecto CodeBuild releasy-deploy).
 #
 # Ejecuta terraform apply de la plantilla en la cuenta del cliente, sube el front a S3 e
-# invalida CloudFront. Exporta APP_URL: la maquina de estados la guarda en el release y en
-# la app y marca el release como SUCCEEDED (o FAILED si este build falla; D-44).
+# invalida CloudFront. Exporta un unico DEPLOY_RESULT_JSON; la maquina de estados lo
+# valida, parsea de forma capturable y guarda antes de marcar SUCCEEDED.
 #
 # Credenciales (D-37): el entorno del build es siempre el de la PLATAFORMA (rol
 # releasy-codebuild-deploy): backend S3 de Terraform y artefactos del bucket de estado. La
@@ -30,7 +30,7 @@ env:
     TF_SHA256: b94f7c5080196081ea5180e8512edd3c2037f28445ce3562cfb0adfd0aab64ca
     TF_IN_AUTOMATION: "true"
   exported-variables:
-    - APP_URL
+    - DEPLOY_RESULT_JSON
 
 phases:
   install:
@@ -38,13 +38,14 @@ phases:
       - |
         set -eo pipefail
         export WORKDIR=$(pwd)
-        export APP_URL=""
+        export DEPLOY_RESULT_JSON=""
         case "$TEMPLATE_ID" in
           angular-static|angular-springboot) export HAS_FRONT=1 ;;
           springboot-api|postgresql) export HAS_FRONT=0 ;;
           *) echo "Plantilla desconocida: $TEMPLATE_ID" >&2; exit 1 ;;
         esac
         [[ "$TENANT_ID" =~ ^[a-z0-9-]+$ && "$APP_NAME" =~ ^[a-z][a-z0-9-]+$ ]] || { echo "TENANT_ID o APP_NAME no validos" >&2; exit 1; }
+        [[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "ACCOUNT_ID no valido" >&2; exit 1; }
         echo "Despliegue del release $RELEASE_ID (plantilla $TEMPLATE_ID)"
       # Terraform, comprobando la huella del binario antes de instalarlo.
       - |
@@ -130,14 +131,26 @@ phases:
           TF_VARS+=(-var="container_image=$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/releasy-$TENANT_ID-$APP_NAME:$COMMIT_SHA")
         fi
         terraform apply -input=false -auto-approve -no-color "${TF_VARS[@]}"
-      # Recoger los outputs (URL, y bucket y distribucion si hay front).
+      # Recoger y validar los tres outputs obligatorios, y exportarlos como un unico JSON.
       - |
         set -eo pipefail
         cd "$TEMPLATE_DIR"
-        export APP_URL=$(terraform output -raw url)
-        export SITE_BUCKET=$(terraform output -raw bucket_name 2>/dev/null || echo "")
-        export DIST_ID=$(terraform output -raw distribution_id 2>/dev/null || echo "")
-        echo "URL de la aplicacion: $APP_URL"
+        APP_URL="$(terraform output -raw url)"
+        DASHBOARD_NAME="$(terraform output -raw dashboard_name)"
+        DASHBOARD_REGION="$(terraform output -raw dashboard_region)"
+        [ -n "$APP_URL" ] || { echo "El output url esta vacio" >&2; exit 1; }
+        [[ "$DASHBOARD_NAME" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || { echo "dashboard_name no valido" >&2; exit 1; }
+        [[ "$DASHBOARD_REGION" =~ ^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$ ]] || { echo "dashboard_region no valido" >&2; exit 1; }
+        DEPLOY_RESULT_JSON="$(jq -cn \
+          --arg url "$APP_URL" \
+          --arg dashboardName "$DASHBOARD_NAME" \
+          --arg dashboardRegion "$DASHBOARD_REGION" \
+          '{url:$url,dashboardName:$dashboardName,dashboardRegion:$dashboardRegion}')"
+        export DEPLOY_RESULT_JSON
+        SITE_BUCKET="$(terraform output -raw bucket_name 2>/dev/null || true)"
+        DIST_ID="$(terraform output -raw distribution_id 2>/dev/null || true)"
+        export SITE_BUCKET DIST_ID
+        echo "Outputs de despliegue validados"
       # Si la plantilla tiene front, subir el build a S3 e invalidar CloudFront. Son recursos
       # de la cuenta del cliente: las credenciales asumidas se exportan SOLO en el subshell.
       - |
