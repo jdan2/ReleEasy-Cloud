@@ -43,6 +43,37 @@ override_data {
   values = { id = "pl-0123456789abcdef0" }
 }
 
+override_resource {
+  target          = module.backend.aws_lb.app
+  override_during = plan
+  values = {
+    arn        = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/releasy-full/123456"
+    arn_suffix = "app/releasy-full/123456"
+    dns_name   = "releasy-full.eu-west-1.elb.amazonaws.com"
+  }
+}
+
+override_resource {
+  target          = module.backend.aws_autoscaling_group.app
+  override_during = plan
+  values          = { name = "releasy-tenant-demo-full-demo" }
+}
+
+override_resource {
+  target          = module.frontend.aws_cloudfront_distribution.site
+  override_during = plan
+  values = {
+    id          = "EFULL123456"
+    domain_name = "full-demo.cloudfront.net"
+  }
+}
+
+override_resource {
+  target          = module.observability.aws_cloudwatch_log_group.app
+  override_during = plan
+  values          = { name = "/releasy/releasy-tenant-demo-full-demo" }
+}
+
 run "dashboard_fullstack_sin_alarmas_ni_rds" {
   command = plan
 
@@ -71,6 +102,21 @@ run "dashboard_fullstack_sin_alarmas_ni_rds" {
   }
 
   assert {
+    condition = alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      try(trimspace(widget.properties.region) != "", false) && (
+        try(length(widget.properties.metrics) > 0, false) ||
+        try(trimspace(widget.properties.insightRule) != "", false) ||
+        try(length(widget.properties.annotations.alarms) == 1, false)
+      ) if widget.type == "metric"
+      ]) && alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      !can(widget.properties.metrics) if try(length(widget.properties.annotations.alarms) > 0, false)
+    ])
+    error_message = "Cada widget metric debe declarar region y una fuente valida; las alarmas deben ser anotaciones independientes."
+  }
+
+  assert {
     condition = alltrue(flatten([
       for i, widget in module.dashboard.dashboard_layout : [
         for j, other in module.dashboard.dashboard_layout :
@@ -84,6 +130,70 @@ run "dashboard_fullstack_sin_alarmas_ni_rds" {
 
 run "dashboard_fullstack_completo" {
   command = plan
+
+  override_resource {
+    target          = module.frontend.aws_cloudwatch_metric_alarm.error_rate_4xx[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:releasy-full-4xx" }
+  }
+
+  override_resource {
+    target          = module.frontend.aws_cloudwatch_metric_alarm.error_rate_5xx[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:releasy-full-5xx" }
+  }
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.cpu[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-cpu" }
+  }
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.errors_5xx[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-5xx" }
+  }
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.latency[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-latency" }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_db_instance.this
+    override_during = plan
+    values = {
+      identifier = "releasy-tenant-demo-full-demo-db"
+      address    = "full-demo-db.example.com"
+      port       = 5432
+    }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_cloudwatch_log_group.postgresql
+    override_during = plan
+    values          = { name = "/aws/rds/instance/releasy-tenant-demo-full-demo-db/postgresql" }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_cloudwatch_metric_alarm.cpu[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-db-cpu" }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_cloudwatch_metric_alarm.storage[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-db-storage" }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_cloudwatch_metric_alarm.connections[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-full-db-connections" }
+  }
 
   variables {
     tenant_slug        = "tenant-demo"
@@ -106,8 +216,32 @@ run "dashboard_fullstack_completo" {
   }
 
   assert {
-    condition     = [for widget in module.dashboard.dashboard_layout : widget.y] == [0, 3, 3, 9, 12, 12, 18, 18, 24, 27, 33, 33, 33, 39, 39, 45, 48]
+    condition     = [for widget in module.dashboard.dashboard_layout : widget.y] == [0, 3, 3, 9, 9, 12, 12, 18, 18, 24, 24, 24, 27, 33, 33, 33, 39, 39, 45, 45, 45, 48]
     error_message = "Los bloques frontend, backend y RDS deben ocupar filas contiguas."
+  }
+
+  assert {
+    condition = alltrue([
+      for widget in slice(jsondecode(module.dashboard.dashboard_body).widgets, 3, 5) : widget.properties.region == "us-east-1" && length(widget.properties.annotations.alarms) == 1
+      ]) && alltrue([
+      for widget in concat(slice(jsondecode(module.dashboard.dashboard_body).widgets, 9, 12), slice(jsondecode(module.dashboard.dashboard_body).widgets, 18, 21)) : widget.properties.region == "eu-west-1" && length(widget.properties.annotations.alarms) == 1
+    ])
+    error_message = "Las alarmas frontend deben usar us-east-1 y las de backend/RDS la region de la aplicacion."
+  }
+
+  assert {
+    condition = alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      try(trimspace(widget.properties.region) != "", false) && (
+        try(length(widget.properties.metrics) > 0, false) ||
+        try(trimspace(widget.properties.insightRule) != "", false) ||
+        try(length(widget.properties.annotations.alarms) == 1, false)
+      ) if widget.type == "metric"
+      ]) && alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      !can(widget.properties.metrics) if try(length(widget.properties.annotations.alarms) > 0, false)
+    ])
+    error_message = "Cada widget metric debe declarar region y una fuente valida; las alarmas deben ser anotaciones independientes."
   }
 
   assert {

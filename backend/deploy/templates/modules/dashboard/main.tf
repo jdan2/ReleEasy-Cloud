@@ -52,19 +52,19 @@ locals {
         ]
       }
     }
-    ], length(var.frontend_alarm_arns) > 0 ? [{
+    ], [for index, alarm_arn in var.frontend_alarm_arns : {
       type   = "metric"
-      x      = 0
+      x      = index * 12
       y      = local.frontend_y + 6
-      width  = 24
+      width  = 12
       height = 3
       properties = {
-        title       = "Estado de alarmas del frontend"
+        title       = "Estado de alarma del frontend"
         view        = "timeSeries"
         region      = "us-east-1"
-        annotations = { alarms = var.frontend_alarm_arns }
+        annotations = { alarms = [alarm_arn] }
       }
-  }] : [])
+  }])
   frontend_widgets = slice(local.frontend_widgets_all, 0, var.has_frontend ? length(local.frontend_widgets_all) : 0)
 
   backend_widgets_all = concat([
@@ -130,19 +130,19 @@ locals {
         metrics = [["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", var.alb_arn_suffix, { stat = "p95" }]]
       }
     }
-    ], length(var.backend_alarm_arns) > 0 ? [{
+    ], [for index, alarm_arn in var.backend_alarm_arns : {
       type   = "metric"
-      x      = 0
+      x      = index * 8
       y      = local.backend_y + 12
-      width  = 24
+      width  = 8
       height = 3
       properties = {
-        title       = "Estado de alarmas del backend"
+        title       = "Estado de alarma del backend"
         view        = "timeSeries"
         region      = var.region
-        annotations = { alarms = var.backend_alarm_arns }
+        annotations = { alarms = [alarm_arn] }
       }
-      }] : [], [{
+      }], [{
       type   = "log"
       x      = 0
       y      = local.backend_y + 15
@@ -237,19 +237,19 @@ locals {
         ]
       }
     }
-    ], length(var.database_alarm_arns) > 0 ? [{
+    ], [for index, alarm_arn in var.database_alarm_arns : {
       type   = "metric"
-      x      = 0
+      x      = index * 8
       y      = local.database_y + 12
-      width  = 24
+      width  = 8
       height = 3
       properties = {
-        title       = "Estado de alarmas de la base de datos"
+        title       = "Estado de alarma de la base de datos"
         view        = "timeSeries"
         region      = var.region
-        annotations = { alarms = var.database_alarm_arns }
+        annotations = { alarms = [alarm_arn] }
       }
-      }] : [], [{
+      }], [{
       type   = "log"
       x      = 0
       y      = local.database_y + 15

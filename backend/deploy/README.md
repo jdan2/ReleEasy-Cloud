@@ -3,8 +3,10 @@
 Este directorio contiene la infraestructura de ReleEasy Cloud: el rol BYOA que instala el
 cliente, la plataforma de despliegue, cuatro plantillas de aplicación y sus pipelines.
 
-D-47 está implementada y validada de forma estática. Todavía no se ha aplicado ni probado en
-AWS real. Los comandos de validación no crean recursos.
+D-47 ya se aplicó en la plataforma. Una prueba real de `angular-static` llegó a crear la
+infraestructura previa, pero CloudWatch rechazó el dashboard porque el widget agrupaba varias
+alarmas en una sola anotación. La corrección queda validada localmente y pendiente de repetir el
+despliegue en AWS.
 
 ## Estructura
 
@@ -34,9 +36,9 @@ El cuerpo se genera con `jsonencode` y omite las capas que no existen.
 | Capa | Widgets |
 |---|---|
 | Siempre | Markdown con aplicación, plantilla, región y URL. |
-| Frontend | Requests, 4xx y 5xx de CloudFront y estado de alarmas. Las métricas y alarmas usan `us-east-1` y `Region=Global`. |
-| Backend | CPU EC2, instancias en servicio del ASG, peticiones y 4xx/5xx del ALB, latencia p95, alarmas y consulta de logs del contenedor. |
-| RDS | CPU, conexiones, espacio libre, latencias, IOPS, alarmas y consulta de logs PostgreSQL. |
+| Frontend | Requests, 4xx y 5xx de CloudFront y un widget compacto por alarma. Las métricas y alarmas usan `us-east-1` y `Region=Global`. |
+| Backend | CPU EC2, instancias en servicio del ASG, peticiones y 4xx/5xx del ALB, latencia p95, un widget compacto por alarma y consulta de logs del contenedor. |
+| RDS | CPU, conexiones, espacio libre, latencias, IOPS, un widget compacto por alarma y consulta de logs PostgreSQL. |
 
 Las alarmas opcionales corresponden a los recursos reales:
 

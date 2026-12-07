@@ -35,8 +35,57 @@ override_data {
   values = { id = "pl-0123456789abcdef0" }
 }
 
+override_resource {
+  target          = module.backend.aws_lb.app
+  override_during = plan
+  values = {
+    arn        = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/releasy-api/123456"
+    arn_suffix = "app/releasy-api/123456"
+    dns_name   = "releasy-api.eu-west-1.elb.amazonaws.com"
+  }
+}
+
+override_resource {
+  target          = module.backend.aws_autoscaling_group.app
+  override_during = plan
+  values          = { name = "releasy-tenant-demo-api-demo" }
+}
+
+override_resource {
+  target          = module.backend.aws_cloudfront_distribution.api[0]
+  override_during = plan
+  values = {
+    id          = "EAPI123456"
+    domain_name = "api-demo.cloudfront.net"
+  }
+}
+
+override_resource {
+  target          = module.observability.aws_cloudwatch_log_group.app
+  override_during = plan
+  values          = { name = "/releasy/releasy-tenant-demo-api-demo" }
+}
+
 run "dashboard_backend_sin_rds" {
   command = plan
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.cpu[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-api-cpu" }
+  }
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.errors_5xx[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-api-5xx" }
+  }
+
+  override_resource {
+    target          = module.observability.aws_cloudwatch_metric_alarm.latency[0]
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:releasy-api-latency" }
+  }
 
   variables {
     tenant_slug    = "tenant-demo"
@@ -62,8 +111,28 @@ run "dashboard_backend_sin_rds" {
   }
 
   assert {
-    condition     = [for widget in module.dashboard.dashboard_layout : widget.y] == [0, 3, 3, 9, 9, 15, 18]
+    condition     = [for widget in module.dashboard.dashboard_layout : widget.y] == [0, 3, 3, 9, 9, 15, 15, 15, 18]
     error_message = "El backend debe comenzar en y=3 cuando no hay frontend."
+  }
+
+  assert {
+    condition     = alltrue([for widget in slice(jsondecode(module.dashboard.dashboard_body).widgets, 5, 8) : widget.properties.region == "eu-west-1" && length(widget.properties.annotations.alarms) == 1])
+    error_message = "Cada alarma backend debe ocupar un widget independiente en la region de la aplicacion."
+  }
+
+  assert {
+    condition = alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      try(trimspace(widget.properties.region) != "", false) && (
+        try(length(widget.properties.metrics) > 0, false) ||
+        try(trimspace(widget.properties.insightRule) != "", false) ||
+        try(length(widget.properties.annotations.alarms) == 1, false)
+      ) if widget.type == "metric"
+      ]) && alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      !can(widget.properties.metrics) if try(length(widget.properties.annotations.alarms) > 0, false)
+    ])
+    error_message = "Cada widget metric debe declarar region y una fuente valida; las alarmas deben ser anotaciones independientes."
   }
 
   assert {
@@ -80,6 +149,22 @@ run "dashboard_backend_sin_rds" {
 
 run "dashboard_backend_con_rds_sin_alarmas" {
   command = plan
+
+  override_resource {
+    target          = module.database[0].aws_db_instance.this
+    override_during = plan
+    values = {
+      identifier = "releasy-tenant-demo-api-demo-db"
+      address    = "api-demo-db.example.com"
+      port       = 5432
+    }
+  }
+
+  override_resource {
+    target          = module.database[0].aws_cloudwatch_log_group.postgresql
+    override_during = plan
+    values          = { name = "/aws/rds/instance/releasy-tenant-demo-api-demo-db/postgresql" }
+  }
 
   variables {
     tenant_slug    = "tenant-demo"
@@ -102,6 +187,21 @@ run "dashboard_backend_con_rds_sin_alarmas" {
   assert {
     condition     = [for widget in module.dashboard.dashboard_layout : widget.y] == [0, 3, 3, 9, 9, 18, 24, 24, 24, 30, 30, 39]
     error_message = "RDS debe comenzar inmediatamente despues del bloque backend reservado."
+  }
+
+  assert {
+    condition = alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      try(trimspace(widget.properties.region) != "", false) && (
+        try(length(widget.properties.metrics) > 0, false) ||
+        try(trimspace(widget.properties.insightRule) != "", false) ||
+        try(length(widget.properties.annotations.alarms) == 1, false)
+      ) if widget.type == "metric"
+      ]) && alltrue([
+      for widget in jsondecode(module.dashboard.dashboard_body).widgets :
+      !can(widget.properties.metrics) if try(length(widget.properties.annotations.alarms) > 0, false)
+    ])
+    error_message = "Cada widget metric debe declarar region y una fuente valida; las alarmas deben ser anotaciones independientes."
   }
 
   assert {
