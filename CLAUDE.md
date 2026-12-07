@@ -12,16 +12,21 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 6. El cliente ve sus apps, su URL, sus componentes, su coste y sus releases (`PENDING`, `RUNNING`, `SUCCEEDED` o `FAILED`). El **administrador** ve a todos los clientes, sus conexiones y sus apps, en solo lectura.
 7. **Base de datos:** RDS PostgreSQL opcional en las plantillas con Spring Boot (D-42) y plantilla independiente `postgresql`, sin repositorio y con acceso por lista de IPs (D-43). Ambas del 2026-11-30; sustituyen a D-19.
 8. **Sin ECS Fargate ni SQS** (D-23): el backend Spring Boot corre en EC2 con Auto Scaling detrás de un ALB.
+9. **Monitorización nativa D-47:** cada aplicación recibe un dashboard CloudWatch adaptado a sus capas; el portal abre un enlace seguro a la consola AWS. RUM y X-Ray siguen siendo preparatorios, y Prometheus/Grafana quedan fuera del MVP.
+
+## D-47 (pendiente de evidencia AWS)
+
+D-47 está implementada y validada localmente: dashboards por aplicación, alarmas y estimador coherentes, logs/alarma de plataforma, transporte atómico de la referencia y enlace del portal. No se ejecutó `terraform apply`, no se actualizó CloudFormation y no se declara prueba real en AWS. El rollout elegido mantiene API y portal locales y usa una sola cuenta de prueba.
 
 ## Estado (actualizado 2026-12-01)
 
 | Pieza | Estado |
 |---|---|
 | 1. Estructura y dependencias | ✅ |
-| 2. Backend | ✅ **Completo; probado en modo real** (D-24 a D-27, D-36 y D-41 a D-44; **79 pruebas**). Incluye login con JWT, GitHub App real, paquetes `infrastructure/entrypoints` (entrada) e `infrastructure/adapters` (salida) (D-27), y redespliegue `POST /api/apps/{id}/releases` (D-36). En modo `real` usa DynamoDB, STS y Step Functions de verdad (en local, con `aws login` y el módulo `signin`). Falta: webhook con URL pública. |
-| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). Incluye botón "Redesplegar" y enlace *Quick-create* regional, que se desactiva si falta la URL de la plantilla. **63 pruebas** Vitest. |
-| 4. Terraform y pipelines | ✅ **Probada en AWS real** con `angular-static` (10-11), `springboot-api`, `angular-springboot` y `springboot-api` con base de datos (01-12; D-45 y D-46). `postgresql` falló por `VpcLimitExceeded` y está pendiente de repetir. Cuatro plantillas y módulos `network`/`frontend`/`backend`/`observability`/`database`; `platform/` con roles separados de build y deploy; `pipelines/` con la máquina de estados escribiendo RUNNING/URL/FAILED. |
-| 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-46), `backend/docs/github-app.md`, `backend/deploy/README.md`, `frontend/README.md`, `SESION-Y-USUARIOS.md` y la memoria `TFM.docx`, con el **capítulo 4 actualizado el 2026-12-01**. Faltan el diagrama (Figura 3) y el README de puesta en marcha. |
+| 2. Backend | ✅ **Completo; probado en modo real hasta D-46 y validado localmente para D-47** (**86 pruebas**). Incluye referencia nullable al dashboard, compatibilidad con registros DynamoDB históricos y enlace seguro regional a CloudWatch. Falta evidencia AWS de D-47 y el webhook con URL pública. |
+| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). D-47 añade el enlace condicional a CloudWatch y mantiene mocks coherentes. **69 pruebas** Vitest. |
+| 4. Terraform y pipelines | 🟡 Las plantillas previas se probaron en AWS hasta D-46. D-47 añade el módulo `dashboard`, logs y alarma de plataforma y un único `DEPLOY_RESULT_JSON` con parseo capturable; está validado localmente, pendiente de `plan/apply` y evidencia AWS. |
+| 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-47), `backend/deploy/README.md`, `ACTUALIZACION-TFM-CAP4.md` y documentación previa. La memoria `TFM.docx` no se modificó en D-47. |
 
 ## Sesión del 2026-11-30 (commit `f42ed96`, ya en `develop` y `main`)
 
@@ -131,7 +136,7 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 - Nunca guardar secretos en el repo: usar variables de entorno, `.env.example` y Secrets Manager en AWS.
 - En la raíz solo están `frontend/` y `backend/`, más `DEPENDENCIAS.txt`, `SESION-Y-USUARIOS.md` (dónde se guardan usuarios y sesión), `TFM.docx` y `PLANTILLA.docx` (memoria del TFM y plantilla de UNIR, versionadas para el compañero), `CLAUDE.md`, `.gitignore` y `.vscode/` (D-13).
 - **Memoria del TFM:** al terminar cada fase, registrar lo hecho en el capítulo 4 de `TFM.docx` (en español, tono académico). Los capítulos 1 a 3 los escriben los autores: no tocarlos sin que lo pidan. No hay pandoc ni LibreOffice: se edita el XML y se valida con el skill docx.
-- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-47**).
+- Si algo es ambiguo, elegir la opción más simple que cumpla el objetivo y anotarla en `backend/docs/decisiones.md` (siguiente número: **D-48**).
 - **Registrar toda dependencia, herramienta, extensión, provider de Terraform o imagen base en `DEPENDENCIAS.txt`** (con versión, ámbito, forma de instalación y fecha) y añadir una línea al historial del final.
 - El usuario suele tener su propio `ng serve` en el puerto 4200: hacer las pruebas en otro puerto y no matar su proceso. Excepción: para probar la GitHub App, el portal tiene que estar en el 4200 (Callback URL).
 
@@ -170,7 +175,7 @@ Este equipo es Windows, no macOS; el arranque difiere del bloque anterior.
   - Catálogo: `GET /api/templates` y `GET /api/templates/{id}`.
   - Administrador: `GET /api/tenants`, `GET /api/tenants/{id}` y `GET /api/tenants/{id}/apps`.
   - App (propietario o admin): `GET /api/apps/{id}`, `GET /api/apps/{id}/releases` y `POST /api/apps/{id}/releases` (redespliegue manual, D-36).
-  - `App{id,tenantId,name,templateId,repository,branch,options,usage,url,createdAt,updatedAt}`. Errores en formato ProblemDetail.
+  - `App{id,tenantId,name,templateId,repository,branch,options,usage,url,monitoring,createdAt,updatedAt}`; `monitoring` es nullable y contiene dashboard, región, cuenta y enlace seguro a CloudWatch. Errores en formato ProblemDetail.
 - **Plantillas (D-22):** `core/templates/template-catalog.ts` define de forma declarativa las 4 plantillas (la de PostgreSQL, sin repositorio), con grupos de opciones (`toggle`, `select`, `number`, `text` y `keyvalue`, más `visibleWhen`), campos y perfiles de uso. Incluye `validateOptions` (la API lo replica en `TemplateCatalog`, con los mismos mensajes) y `describeOptions`.
 - **Costes (D-20):** precios de referencia de eu-west-1 en `core/pricing/aws-prices.ts` y la función pura `estimateMonthlyCost(template, options, usage)` en `core/pricing/cost-estimator.ts`. La cuota simulada es de 9 USD por app y mes.
 - Rutas:
@@ -205,7 +210,7 @@ Este equipo es Windows, no macOS; el arranque difiere del bloque anterior.
   - El `.env` necesita `RELEASY_JWT_SECRET`; ver `.env.example`.
 - **Pendiente:**
   - webhook de la app con URL pública;
-  - en modo real, marcar `RUNNING` y copiar la URL a la app (hoy el pipeline solo escribe el release; D-40).
+  - prueba controlada D-47 en AWS real después de aprobar y publicar los cambios.
 
 ## Fase 4, Terraform y pipelines: `backend/deploy/` (hecha; ver D-28 a D-40 y `backend/deploy/README.md`)
 

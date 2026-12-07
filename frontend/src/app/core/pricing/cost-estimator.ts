@@ -25,16 +25,14 @@ export interface CostEstimate {
  * Supuestos del modelo de consumo. Se muestran al cliente junto al desglose.
  */
 const REQUESTS_PER_PAGE_VIEW = 10; // HTML, JS, CSS e imágenes (tras la caché del navegador)
-const RUM_EVENTS_PER_PAGE_VIEW = 3;
 const WAF_RULES = 3;
 const LOG_KB_PER_REQUEST = 1;
-const XRAY_SAMPLING = 0.05;
 const NAT_GB_PER_MONTH = 5; // llamadas salientes del backend (APIs externas, ECR...)
 const DISK_GB_PER_INSTANCE = 20; // volumen raíz gp3 de cada instancia
 const DETAILED_METRICS_PER_INSTANCE = 7; // métricas de EC2 que pasan a ser de 1 minuto
 const IMAGE_SIZE_GB = 0.4;
 const FRONT_ALARMS = 2;
-const BACKEND_ALARMS = 4;
+const BACKEND_ALARMS = 3;
 const SECONDS_PER_MONTH = HOURS_PER_MONTH * 3600;
 const DB_ALARMS = 3; // CPU, espacio libre y conexiones
 const DB_EXTRA_BACKUP_RATIO = 0.2; // copias que superan el almacenamiento gratuito
@@ -100,11 +98,10 @@ function frontendLines(options: AppOptions, usage: UsageEstimate, hasBack: boole
     });
   }
   if (options['front_rum'] === true) {
-    const events = pageViews * RUM_EVENTS_PER_PAGE_VIEW;
     lines.push({
       service: 'CloudWatch RUM',
-      detail: `${fmt(events)} eventos de navegador`,
-      monthlyUsd: (events / 100_000) * P.cloudWatch.rumPer100kEvents,
+      detail: 'Monitor creado sin instrumentación del frontend',
+      monthlyUsd: 0,
     });
   }
   if (options['front_alarms'] === true) {
@@ -205,11 +202,10 @@ function backendLines(
     });
   }
   if (options['xray_tracing'] === true) {
-    const traces = requests * XRAY_SAMPLING;
     lines.push({
       service: 'AWS X-Ray',
-      detail: `${fmt(traces)} trazas (muestreo del ${XRAY_SAMPLING * 100} %)`,
-      monthlyUsd: (traces / 1e6) * P.xray.perMillionTracesRecorded,
+      detail: 'Daemon y permisos preparados sin instrumentación de la aplicación',
+      monthlyUsd: 0,
     });
   }
   lines.push({ service: 'ECR', detail: 'Imágenes Docker del backend', monthlyUsd: IMAGE_SIZE_GB * P.ecr.perGbMonth });
@@ -257,7 +253,10 @@ export function databaseLines(options: AppOptions, withAlarms: boolean): CostLin
 }
 
 function assumptions(hasFront: boolean, hasBack: boolean, hasDb: boolean): string[] {
-  const list = ['Precios bajo demanda aproximados, sin capa gratuita ni impuestos.'];
+  const list = [
+    'Precios bajo demanda aproximados, sin capa gratuita ni impuestos.',
+    'El dashboard de CloudWatch no se incluye en la estimación; debe revisarse su tarifa o capa gratuita en la cuenta.',
+  ];
   if (hasFront) {
     list.push(`Cada visita genera unas ${REQUESTS_PER_PAGE_VIEW} peticiones a CloudFront.`);
   }

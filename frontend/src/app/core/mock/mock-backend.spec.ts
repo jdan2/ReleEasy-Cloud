@@ -88,6 +88,7 @@ describe('MockBackend (modo demo)', () => {
     backend.connectAws(token, 'arn:aws:iam::123456789012:role/ReleEasyDeployRole');
     const app = backend.createApp(token, appRequest());
     expect(app.url).toContain('apps.releasy.local');
+    expect(app.monitoring).toBeNull();
 
     expect(backend.listReleases(token, app.id)).toHaveLength(0);
     vi.advanceTimersByTime(4_000);
@@ -96,7 +97,37 @@ describe('MockBackend (modo demo)', () => {
     expect(backend.listReleases(token, app.id)[0].status).toBe('RUNNING');
     vi.advanceTimersByTime(12_000);
     expect(backend.listReleases(token, app.id)[0].status).toBe('SUCCEEDED');
-    expect(backend.getApp(token, app.id).url).toMatch(/cloudfront\.net$/);
+    const deployed = backend.getApp(token, app.id);
+    expect(deployed.url).toMatch(/cloudfront\.net$/);
+    expect(deployed.monitoring).toMatchObject({ accountId: '123456789012', region: 'us-east-1' });
+    expect(deployed.monitoring?.consoleUrl).toMatch(/^https:\/\/us-east-1\.console\.aws\.amazon\.com\/cloudwatch\//);
+
+    backend.disconnectAws(token);
+    expect(backend.getApp(token, app.id).monitoring).toEqual(deployed.monitoring);
+    backend.connectAws(token, 'arn:aws:iam::999999999999:role/ReleEasyDeployRole');
+    expect(backend.getApp(token, app.id).monitoring).toEqual(deployed.monitoring);
+  });
+
+  it('un release histórico sin snapshot AWS conserva la URL pero oculta la monitorización', () => {
+    const token = newClient();
+    backend.connectGithub(token);
+    backend.connectAws(token, 'arn:aws:iam::123456789012:role/ReleEasyDeployRole');
+    const app = backend.createApp(token, appRequest());
+    vi.advanceTimersByTime(18_000);
+
+    const raw = JSON.parse(localStorage.getItem('releasy.mock-state.v3')!) as {
+      apps: Array<Record<string, unknown>>;
+      releases: Array<Record<string, unknown>>;
+    };
+    delete raw.apps.find((candidate) => candidate['id'] === app.id)?.['monitoring'];
+    for (const release of raw.releases) {
+      delete release['deploymentTarget'];
+    }
+    localStorage.setItem('releasy.mock-state.v3', JSON.stringify(raw));
+
+    const historical = new MockBackend().getApp(token, app.id);
+    expect(historical.url).toMatch(/cloudfront\.net$/);
+    expect(historical.monitoring).toBeNull();
   });
 
   it('un cliente no ve las apps de otro; el administrador ve todas', () => {

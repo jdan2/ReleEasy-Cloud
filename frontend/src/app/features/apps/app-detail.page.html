@@ -53,6 +53,21 @@
           }
         </div>
 
+        @if (a.monitoring; as monitoring) {
+          <div class="mt-6">
+            <a
+              class="btn-secondary inline-flex"
+              [href]="monitoring.consoleUrl"
+              target="_blank"
+              rel="noopener"
+              >Abrir monitorización en AWS</a
+            >
+            <p class="form-hint">
+              Inicia sesión en la cuenta AWS {{ monitoring.accountId }} para consultar el dashboard de CloudWatch.
+            </p>
+          </div>
+        }
+
         @if (components().length > 0) {
           <div class="mt-6">
             <p class="text-sm text-slate-500">Componentes y configuración</p>

@@ -110,6 +110,13 @@ export type AppOptions = Record<string, OptionValue>;
 /** Uso estimado por el cliente (visitas, peticiones...), usado para estimar costes. */
 export type UsageEstimate = Record<string, number>;
 
+export interface AppMonitoring {
+  dashboardName: string;
+  region: string;
+  accountId: string;
+  consoleUrl: string;
+}
+
 export interface App {
   id: string;
   tenantId: string;
@@ -121,6 +128,7 @@ export interface App {
   options: AppOptions;
   usage: UsageEstimate;
   url: string;
+  monitoring: AppMonitoring | null;
   createdAt: string;
   updatedAt: string;
 }

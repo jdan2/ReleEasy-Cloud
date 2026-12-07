@@ -31,8 +31,8 @@
           {
             "type": "toggle",
             "key": "front_rum",
-            "label": "Monitorización de usuarios reales (RUM)",
-            "help": "CloudWatch RUM mide tiempos de carga y errores JavaScript en los navegadores de tus visitantes.",
+            "label": "Monitorización de usuarios reales (RUM, experimental)",
+            "help": "Crea el monitor de CloudWatch RUM, pero no recopila eventos hasta instrumentar el frontend.",
             "default": false
           }
         ]
@@ -399,22 +399,22 @@
           {
             "type": "toggle",
             "key": "backend_alarms",
-            "label": "Alarmas de CPU, memoria, errores 5xx y latencia",
-            "help": "Te avisan por email cuando algo va mal.",
+            "label": "Alarmas de CPU, errores 5xx y latencia",
+            "help": "Te avisan por email ante CPU alta, respuestas 5xx o latencia p95 elevada.",
             "default": true
           },
           {
             "type": "toggle",
             "key": "detailed_monitoring",
             "label": "Métricas de EC2 cada minuto (monitorización detallada)",
-            "help": "Por defecto CloudWatch recoge las métricas de las instancias cada 5 minutos.",
+            "help": "Cambia la frecuencia de las métricas de EC2 de 5 minutos a 1 minuto; no instala un agente adicional.",
             "default": false
           },
           {
             "type": "toggle",
             "key": "xray_tracing",
-            "label": "Trazas distribuidas (AWS X-Ray)",
-            "help": "Sigue cada petición a través de tu código. Se muestrea el 5 % de las peticiones.",
+            "label": "Trazas distribuidas (AWS X-Ray, preparatorio)",
+            "help": "Prepara el daemon y los permisos de X-Ray, pero no crea trazas hasta instrumentar la aplicación Spring Boot.",
             "default": false
           }
         ]
@@ -534,8 +534,8 @@
           {
             "type": "toggle",
             "key": "front_rum",
-            "label": "Monitorización de usuarios reales (RUM)",
-            "help": "CloudWatch RUM mide tiempos de carga y errores JavaScript en los navegadores de tus visitantes.",
+            "label": "Monitorización de usuarios reales (RUM, experimental)",
+            "help": "Crea el monitor de CloudWatch RUM, pero no recopila eventos hasta instrumentar el frontend.",
             "default": false
           }
         ]
@@ -816,22 +816,22 @@
           {
             "type": "toggle",
             "key": "backend_alarms",
-            "label": "Alarmas de CPU, memoria, errores 5xx y latencia",
-            "help": "Te avisan por email cuando algo va mal.",
+            "label": "Alarmas de CPU, errores 5xx y latencia",
+            "help": "Te avisan por email ante CPU alta, respuestas 5xx o latencia p95 elevada.",
             "default": true
           },
           {
             "type": "toggle",
             "key": "detailed_monitoring",
             "label": "Métricas de EC2 cada minuto (monitorización detallada)",
-            "help": "Por defecto CloudWatch recoge las métricas de las instancias cada 5 minutos.",
+            "help": "Cambia la frecuencia de las métricas de EC2 de 5 minutos a 1 minuto; no instala un agente adicional.",
             "default": false
           },
           {
             "type": "toggle",
             "key": "xray_tracing",
-            "label": "Trazas distribuidas (AWS X-Ray)",
-            "help": "Sigue cada petición a través de tu código. Se muestrea el 5 % de las peticiones.",
+            "label": "Trazas distribuidas (AWS X-Ray, preparatorio)",
+            "help": "Prepara el daemon y los permisos de X-Ray, pero no crea trazas hasta instrumentar la aplicación Spring Boot.",
             "default": false
           }
         ]

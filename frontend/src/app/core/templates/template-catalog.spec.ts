@@ -82,9 +82,26 @@ describe('Catálogo de plantillas', () => {
     expect(isVisible(undefined, {})).toBe(true);
   });
 
+  it('mantiene RUM y X-Ray compatibles con su alcance parcial y describe las alarmas reales', () => {
+    const frontFields = angular.optionGroups.flatMap((group) => group.fields);
+    const backFields = spring.optionGroups.flatMap((group) => group.fields);
+    const frontRum = frontFields.find((field) => field.key === 'front_rum')!;
+    const alarms = backFields.find((field) => field.key === 'backend_alarms')!;
+    const detailed = backFields.find((field) => field.key === 'detailed_monitoring')!;
+    const xray = backFields.find((field) => field.key === 'xray_tracing')!;
+
+    expect(frontRum.help).toContain('no recopila eventos hasta instrumentar el frontend');
+    expect(alarms.label).toBe('Alarmas de CPU, errores 5xx y latencia');
+    expect(detailed.help).toContain('5 minutos a 1 minuto');
+    expect(xray.help).toContain('no crea trazas hasta instrumentar');
+
+    expect(validateOptions(angular, { ...defaultOptions(angular), front_alarms: false, front_rum: true })).toEqual([]);
+    expect(validateOptions(spring, { ...defaultOptions(spring), backend_alarms: false, xray_tracing: true })).toEqual([]);
+  });
+
   it('resume los componentes activados para el detalle de la app', () => {
     const summary = describeOptions(spring, { ...defaultOptions(spring), xray_tracing: true, env_vars: { A: '1', B: '2' } });
-    expect(summary).toContain('Trazas distribuidas (AWS X-Ray)');
+    expect(summary).toContain('Trazas distribuidas (AWS X-Ray, preparatorio)');
     expect(summary).toContain('Tipo de instancia: t3.small · 2 vCPU · 2 GB (recomendado)');
     expect(summary).toContain('2 variable(s) de entorno');
     expect(summary.some((s) => s.startsWith('Punto de entrada: Balanceador'))).toBe(true);

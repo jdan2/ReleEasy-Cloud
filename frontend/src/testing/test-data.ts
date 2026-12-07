@@ -22,6 +22,7 @@ export function anApp(overrides: Partial<App> = {}): App {
     options: { front_alarms: false, front_rum: false, waf: false, custom_domain: false, domain_name: '', notification_email: '' },
     usage: { pageViewsPerMonth: 10_000, pageWeightMb: 1 },
     url: 'https://tienda-acme.apps.releasy.local',
+    monitoring: null,
     createdAt: '2026-10-17T10:00:00Z',
     updatedAt: '2026-10-17T10:00:00Z',
     ...overrides,
