@@ -23,3 +23,17 @@ module "frontend" {
   acm_certificate_arn = var.acm_certificate_arn
   notification_email  = var.notification_email
 }
+
+module "dashboard" {
+  source = "../modules/dashboard"
+
+  tenant_slug = var.tenant_slug
+  app_name    = var.app_name
+  template_id = "angular-static"
+  region      = var.region
+  app_url     = module.frontend.url
+
+  has_frontend        = true
+  distribution_id     = module.frontend.distribution_id
+  frontend_alarm_arns = module.frontend.alarm_arns
+}

@@ -350,6 +350,8 @@ resource "aws_autoscaling_group" "app" {
   vpc_zone_identifier = var.private_subnet_ids
   target_group_arns   = [aws_lb_target_group.app.arn]
   health_check_type   = "ELB"
+  enabled_metrics     = ["GroupInServiceInstances"]
+  metrics_granularity = "1Minute"
   # Instalar Docker, descargar la imagen y arrancar Spring Boot lleva unos minutos.
   health_check_grace_period = 300
 

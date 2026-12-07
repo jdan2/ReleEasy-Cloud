@@ -233,21 +233,51 @@ resource "aws_s3_bucket_policy" "site" {
 }
 
 # --- Avisos (SNS) y alarmas de CloudWatch opcionales ---
-resource "aws_sns_topic" "alerts" {
-  count = var.enable_alarms ? 1 : 0
-  name  = "${local.bucket_name}-alerts"
-  tags  = var.tags
+# Las metricas y alarmas globales de CloudFront viven en us-east-1; el topic que
+# reciben sus acciones debe estar en esa misma region.
+resource "aws_sns_topic" "cloudfront_alerts" {
+  count    = var.enable_alarms ? 1 : 0
+  provider = aws.us_east_1
+  name     = "${local.bucket_name}-cloudfront-alerts"
+  tags     = var.tags
 }
 
-resource "aws_sns_topic_subscription" "email" {
+resource "aws_sns_topic_subscription" "cloudfront_email" {
   count     = var.enable_alarms && var.notification_email != "" ? 1 : 0
-  topic_arn = aws_sns_topic.alerts[0].arn
+  provider  = aws.us_east_1
+  topic_arn = aws_sns_topic.cloudfront_alerts[0].arn
   protocol  = "email"
   endpoint  = var.notification_email
 }
 
-# Las metricas de CloudFront viven en us-east-1.
-resource "aws_cloudwatch_metric_alarm" "error_rate" {
+moved {
+  from = aws_cloudwatch_metric_alarm.error_rate
+  to   = aws_cloudwatch_metric_alarm.error_rate_5xx
+}
+
+resource "aws_cloudwatch_metric_alarm" "error_rate_4xx" {
+  count               = var.enable_alarms ? 1 : 0
+  provider            = aws.us_east_1
+  alarm_name          = "${local.bucket_name}-4xx"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "4xxErrorRate"
+  namespace           = "AWS/CloudFront"
+  period              = 300
+  statistic           = "Average"
+  threshold           = 10
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "Tasa de errores 4xx de CloudFront por encima del 10%."
+  alarm_actions       = [aws_sns_topic.cloudfront_alerts[0].arn]
+  ok_actions          = [aws_sns_topic.cloudfront_alerts[0].arn]
+  dimensions = {
+    DistributionId = aws_cloudfront_distribution.site.id
+    Region         = "Global"
+  }
+  tags = var.tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "error_rate_5xx" {
   count               = var.enable_alarms ? 1 : 0
   provider            = aws.us_east_1
   alarm_name          = "${local.bucket_name}-5xx"
@@ -258,8 +288,10 @@ resource "aws_cloudwatch_metric_alarm" "error_rate" {
   period              = 300
   statistic           = "Average"
   threshold           = 5
+  treat_missing_data  = "notBreaching"
   alarm_description   = "Tasa de errores 5xx de CloudFront por encima del 5%."
-  alarm_actions       = var.enable_alarms ? [aws_sns_topic.alerts[0].arn] : []
+  alarm_actions       = [aws_sns_topic.cloudfront_alerts[0].arn]
+  ok_actions          = [aws_sns_topic.cloudfront_alerts[0].arn]
   dimensions = {
     DistributionId = aws_cloudfront_distribution.site.id
     Region         = "Global"

@@ -34,3 +34,17 @@ output "security_group_id" {
   description = "Security group de la base de datos."
   value       = aws_security_group.db.id
 }
+
+output "log_group_name" {
+  description = "Grupo de logs PostgreSQL de RDS."
+  value       = aws_cloudwatch_log_group.postgresql.name
+}
+
+output "alarm_arns" {
+  description = "ARN de las alarmas de CPU, espacio y conexiones de RDS."
+  value = var.enable_alarms ? [
+    aws_cloudwatch_metric_alarm.cpu[0].arn,
+    aws_cloudwatch_metric_alarm.storage[0].arn,
+    aws_cloudwatch_metric_alarm.connections[0].arn
+  ] : []
+}

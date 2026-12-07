@@ -41,7 +41,7 @@ resource "aws_codebuild_project" "build" {
 
   logs_config {
     cloudwatch_logs {
-      group_name = "/aws/codebuild/releasy-build"
+      group_name = aws_cloudwatch_log_group.codebuild_build.name
     }
   }
 
@@ -86,7 +86,7 @@ resource "aws_codebuild_project" "deploy" {
 
   logs_config {
     cloudwatch_logs {
-      group_name = "/aws/codebuild/releasy-deploy"
+      group_name = aws_cloudwatch_log_group.codebuild_deploy.name
     }
   }
 

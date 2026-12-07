@@ -36,6 +36,7 @@ resource "aws_cloudwatch_metric_alarm" "cpu" {
   period              = 300
   statistic           = "Average"
   threshold           = 85
+  treat_missing_data  = "notBreaching"
   alarm_description   = "CPU media del Auto Scaling Group por encima del 85%."
   alarm_actions       = [aws_sns_topic.alerts[0].arn]
   ok_actions          = [aws_sns_topic.alerts[0].arn]
@@ -59,6 +60,7 @@ resource "aws_cloudwatch_metric_alarm" "errors_5xx" {
   treat_missing_data  = "notBreaching"
   alarm_description   = "Mas de 10 respuestas 5xx del backend en 5 minutos."
   alarm_actions       = [aws_sns_topic.alerts[0].arn]
+  ok_actions          = [aws_sns_topic.alerts[0].arn]
   dimensions = {
     LoadBalancer = var.alb_arn_suffix
   }
@@ -76,8 +78,10 @@ resource "aws_cloudwatch_metric_alarm" "latency" {
   period              = 300
   extended_statistic  = "p95"
   threshold           = 2
+  treat_missing_data  = "notBreaching"
   alarm_description   = "Latencia p95 del backend por encima de 2 s."
   alarm_actions       = [aws_sns_topic.alerts[0].arn]
+  ok_actions          = [aws_sns_topic.alerts[0].arn]
   dimensions = {
     LoadBalancer = var.alb_arn_suffix
   }

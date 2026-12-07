@@ -40,3 +40,22 @@ output "dynamodb_tables" {
     releases = aws_dynamodb_table.releases.name
   }
 }
+
+output "platform_log_groups" {
+  description = "Grupos de logs administrados de CodeBuild y Step Functions."
+  value = {
+    build          = aws_cloudwatch_log_group.codebuild_build.name
+    deploy         = aws_cloudwatch_log_group.codebuild_deploy.name
+    step_functions = aws_cloudwatch_log_group.step_functions.name
+  }
+}
+
+output "deploy_failure_alarm_name" {
+  description = "Nombre de la alarma de ejecuciones fallidas del pipeline."
+  value       = aws_cloudwatch_metric_alarm.deploy_failed.alarm_name
+}
+
+output "platform_alerts_topic_arn" {
+  description = "ARN del topic de alertas de plataforma; vacio si no se configuro email."
+  value       = var.platform_alert_email != "" ? aws_sns_topic.platform_alerts[0].arn : ""
+}

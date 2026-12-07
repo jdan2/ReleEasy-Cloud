@@ -32,3 +32,13 @@ output "database_secret_arn" {
   description = "Secreto de Secrets Manager con las credenciales de la base de datos (vacio si no hay)."
   value       = var.database ? module.database[0].secret_arn : ""
 }
+
+output "dashboard_name" {
+  description = "Nombre del dashboard de CloudWatch de la aplicacion."
+  value       = module.dashboard.dashboard_name
+}
+
+output "dashboard_region" {
+  description = "Region del dashboard de CloudWatch."
+  value       = module.dashboard.dashboard_region
+}

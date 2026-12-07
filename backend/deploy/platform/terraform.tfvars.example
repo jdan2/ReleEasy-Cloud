@@ -13,3 +13,10 @@ state_bucket_name = "releasy-state-123456789012"
 # Opcional: repositorio publico de ReleEasy y rama de los que el deploy clona las plantillas.
 # releasy_repo_url    = "https://github.com/jdan2/ReleEasy-Cloud"
 # releasy_repo_branch = "develop"
+
+# Retencion comun de los logs administrados de CodeBuild y Step Functions.
+# platform_log_retention_days = 30
+
+# Opcional. Con cadena vacia no se crean topic ni suscripcion SNS de plataforma.
+# Si se configura, el destinatario debe confirmar la suscripcion enviada por AWS.
+# platform_alert_email = ""

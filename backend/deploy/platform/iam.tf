@@ -56,8 +56,8 @@ data "aws_iam_policy_document" "codebuild_build" {
 
   statement {
     sid       = "Logs"
-    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["arn:aws:logs:${var.region}:${local.account_id}:log-group:/aws/codebuild/releasy-build*"]
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.codebuild_build.arn}:*"]
   }
 
   # Solo escribir el dist del front (artifacts/<tenant>/<app>/<release>/dist.tgz).
@@ -88,8 +88,8 @@ data "aws_iam_policy_document" "codebuild_deploy" {
 
   statement {
     sid       = "Logs"
-    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["arn:aws:logs:${var.region}:${local.account_id}:log-group:/aws/codebuild/releasy-deploy*"]
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.codebuild_deploy.arn}:*"]
   }
 
   # Estados de Terraform (tenants/<tenant>/<app>/terraform.tfstate) y su bloqueo (.tflock).
@@ -161,22 +161,57 @@ data "aws_iam_policy_document" "sfn" {
     resources = [aws_codebuild_project.build.arn, aws_codebuild_project.deploy.arn]
   }
 
-  # Step Functions usa reglas de EventBridge para esperar a que CodeBuild termine (patron .sync).
+  # Step Functions usa reglas de EventBridge para esperar a que CodeBuild y la ejecucion
+  # hija de parseo terminen (patron .sync).
   statement {
-    sid = "CodeBuildSync"
+    sid = "SynchronousTasks"
     actions = [
       "events:PutTargets",
       "events:PutRule",
       "events:DescribeRule",
     ]
-    resources = ["arn:aws:events:${var.region}:${local.account_id}:rule/StepFunctionsGetEventForCodeBuildStartBuildRule"]
+    resources = [
+      "arn:aws:events:${var.region}:${local.account_id}:rule/StepFunctionsGetEventForCodeBuildStartBuildRule",
+      "arn:aws:events:${var.region}:${local.account_id}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule",
+    ]
   }
 
-  # Estado de los releases y URL de las apps.
+  # El parseo se ejecuta como un flujo hijo de la misma maquina. De ese modo, un
+  # States.StringToJson invalido termina la ejecucion hija y el padre puede capturarlo.
+  statement {
+    sid       = "ParseDeployResult"
+    actions   = ["states:StartExecution"]
+    resources = ["arn:${data.aws_partition.current.partition}:states:${var.region}:${local.account_id}:stateMachine:releasy-deploy"]
+  }
+
+  statement {
+    sid       = "WaitForParsedDeployResult"
+    actions   = ["states:DescribeExecution", "states:StopExecution"]
+    resources = ["arn:${data.aws_partition.current.partition}:states:${var.region}:${local.account_id}:execution:releasy-deploy:*"]
+  }
+
+  # Estado de los releases y resultado del despliegue de las apps.
   statement {
     sid       = "ReleaseStatus"
     actions   = ["dynamodb:UpdateItem"]
     resources = [aws_dynamodb_table.releases.arn, aws_dynamodb_table.apps.arn]
+  }
+
+  # Las APIs de entrega de CloudWatch Logs usadas por Step Functions no admiten
+  # permisos a nivel de recurso.
+  statement {
+    sid = "LogDelivery"
+    actions = [
+      "logs:CreateLogDelivery",
+      "logs:GetLogDelivery",
+      "logs:UpdateLogDelivery",
+      "logs:DeleteLogDelivery",
+      "logs:ListLogDeliveries",
+      "logs:PutResourcePolicy",
+      "logs:DescribeResourcePolicies",
+      "logs:DescribeLogGroups",
+    ]
+    resources = ["*"]
   }
 }
 

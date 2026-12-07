@@ -91,3 +91,24 @@ module "database" {
   enable_alarms      = var.backend_alarms
   alarm_topic_arn    = module.observability.alerts_topic_arn
 }
+
+module "dashboard" {
+  source = "../modules/dashboard"
+
+  tenant_slug = var.tenant_slug
+  app_name    = var.app_name
+  template_id = "springboot-api"
+  region      = var.region
+  app_url     = module.backend.api_url
+
+  has_backend            = true
+  autoscaling_group_name = module.backend.autoscaling_group_name
+  alb_arn_suffix         = module.backend.alb_arn_suffix
+  backend_log_group_name = module.observability.log_group_name
+  backend_alarm_arns     = module.observability.alarm_arns
+
+  has_database        = var.database
+  db_identifier       = var.database ? module.database[0].identifier : ""
+  db_log_group_name   = var.database ? module.database[0].log_group_name : ""
+  database_alarm_arns = var.database ? module.database[0].alarm_arns : []
+}

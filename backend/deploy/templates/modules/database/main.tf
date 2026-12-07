@@ -168,6 +168,7 @@ resource "aws_cloudwatch_metric_alarm" "cpu" {
   period              = 300
   statistic           = "Average"
   threshold           = 80
+  treat_missing_data  = "notBreaching"
   alarm_description   = "CPU media de la base de datos por encima del 80%."
   alarm_actions       = [var.alarm_topic_arn]
   ok_actions          = [var.alarm_topic_arn]
@@ -187,9 +188,11 @@ resource "aws_cloudwatch_metric_alarm" "storage" {
   period              = 300
   statistic           = "Minimum"
   # Menos del 10 % del almacenamiento inicial (la metrica va en bytes).
-  threshold         = var.db_storage_gb * 1024 * 1024 * 1024 * 0.1
-  alarm_description = "Queda menos del 10% del espacio inicial de la base de datos."
-  alarm_actions     = [var.alarm_topic_arn]
+  threshold          = var.db_storage_gb * 1024 * 1024 * 1024 * 0.1
+  treat_missing_data = "notBreaching"
+  alarm_description  = "Queda menos del 10% del espacio inicial de la base de datos."
+  alarm_actions      = [var.alarm_topic_arn]
+  ok_actions         = [var.alarm_topic_arn]
   dimensions = {
     DBInstanceIdentifier = aws_db_instance.this.identifier
   }
@@ -206,9 +209,11 @@ resource "aws_cloudwatch_metric_alarm" "connections" {
   period              = 300
   statistic           = "Maximum"
   # db.t4g.micro admite unas 80 conexiones; se avisa antes de llegar al limite.
-  threshold         = 60
-  alarm_description = "Mas de 60 conexiones abiertas a la base de datos."
-  alarm_actions     = [var.alarm_topic_arn]
+  threshold          = 60
+  treat_missing_data = "notBreaching"
+  alarm_description  = "Mas de 60 conexiones abiertas a la base de datos."
+  alarm_actions      = [var.alarm_topic_arn]
+  ok_actions         = [var.alarm_topic_arn]
   dimensions = {
     DBInstanceIdentifier = aws_db_instance.this.identifier
   }
