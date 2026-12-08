@@ -3,10 +3,18 @@
 Este directorio contiene la infraestructura de ReleEasy Cloud: el rol BYOA que instala el
 cliente, la plataforma de despliegue, cuatro plantillas de aplicación y sus pipelines.
 
-D-47 ya se aplicó en la plataforma. Una prueba real de `angular-static` llegó a crear la
-infraestructura previa, pero CloudWatch rechazó el dashboard porque el widget agrupaba varias
-alarmas en una sola anotación. La corrección queda validada localmente y pendiente de repetir el
-despliegue en AWS.
+D-47 se validó en AWS el 2026-12-07 con una aplicación real `angular-static`. La
+plataforma se aplicó por etapas debido a DNS intermitente; el estado local se reconcilió
+importando recursos ya existentes y se actualizó el stack `ReleEasyDeployRole`. El primer
+despliegue creó recursos parciales, pero CloudWatch rechazó el dashboard porque un widget de
+métricas agrupaba varios ARN de alarmas sin una fuente reconocida. El commit `522b2a6` separó
+una alarma por widget y pasó 22/22 pruebas y 5/5 validaciones. El redespliegue reutilizó los
+recursos y el estado parcial, terminó en `SUCCEEDED`, y el enlace del portal abrió el dashboard
+real.
+
+La prueba controlada `SetAlarmState` confirmó el recorrido `ALARM` → SNS/email → `OK`. Esto
+valida el canal de notificación, no el umbral bajo tráfico real. RUM y X-Ray continúan como
+integraciones parciales.
 
 ## Estructura
 
@@ -119,6 +127,11 @@ platform_alerts_topic_arn
 
 `platform_alerts_topic_arn` vale `""` cuando no se configura correo.
 
+En la validación real se observaron los logs de CodeBuild con 30 días de retención, los logs de
+Step Functions en nivel `ERROR` con `include_execution_data=false`, la alarma
+`ExecutionsFailed` y el SNS de plataforma. También se comprobó la ejecución principal y la hija
+de la misma máquina que parsea `DEPLOY_RESULT_JSON`.
+
 ## Contrato del pipeline
 
 Después de `terraform apply`, `buildspec-deploy.yml` obtiene obligatoriamente `url`,
@@ -140,6 +153,13 @@ La máquina de estados:
 La ejecución hija recibe únicamente el resultado no sensible del despliegue. No recibe el
 External ID, el token de GitHub ni credenciales. Los datos de ejecución tampoco se incluyen en
 CloudWatch Logs.
+
+Un release `FAILED` puede redesplegarse desde el portal. Terraform conserva el estado remoto y,
+si el intento anterior alcanzó a crear recursos, el nuevo despliegue los reutiliza y completa en
+lugar de empezar desde cero. La prueba real de D-47 confirmó este comportamiento. El diagnóstico
+del fallo de CloudWatch también dejó una regla práctica: un widget compacto debe representar una
+sola alarma; agrupar varios ARN sin una métrica fuente válida hace que `PutDashboard` rechace el
+cuerpo.
 
 ## Validación local sin AWS
 
@@ -164,11 +184,11 @@ terraform -chdir=<copia>/platform test
 También deben parsearse ambos buildspec como YAML y `state-machine.asl.json` como JSON. Estas
 comprobaciones no equivalen a un `plan/apply` contra AWS.
 
-## Rollout local/TFM de D-47
+## Runbook de rollout local/TFM de D-47
 
 ReleEasy API y el portal se ejecutan localmente. AWS contiene la plataforma, el pipeline y las
-aplicaciones. Este es el orden acordado para obtener evidencia real después de aprobar los
-cambios. No se ejecuta como parte de la validación estática.
+aplicaciones. El procedimiento siguiente se utilizó para la validación real y se conserva para
+repetirla de forma controlada; no forma parte de la validación estática.
 
 1. **Detener API y portal locales.** Antes de publicar, comprobar manualmente en AWS que no hay
    ejecuciones `RUNNING` de `releasy-deploy` ni builds activos de `releasy-build` o

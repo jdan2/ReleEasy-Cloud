@@ -14,19 +14,29 @@ Trabajo Fin de Máster. Plataforma de autoservicio para que PYMEs desplieguen ap
 8. **Sin ECS Fargate ni SQS** (D-23): el backend Spring Boot corre en EC2 con Auto Scaling detrás de un ALB.
 9. **Monitorización nativa D-47:** cada aplicación recibe un dashboard CloudWatch adaptado a sus capas; el portal abre un enlace seguro a la consola AWS. RUM y X-Ray siguen siendo preparatorios, y Prometheus/Grafana quedan fuera del MVP.
 
-## D-47 (pendiente de evidencia AWS)
+## D-47 (validada en AWS el 2026-12-07)
 
-D-47 está implementada y validada localmente: dashboards por aplicación, alarmas y estimador coherentes, logs/alarma de plataforma, transporte atómico de la referencia y enlace del portal. No se ejecutó `terraform apply`, no se actualizó CloudFormation y no se declara prueba real en AWS. El rollout elegido mantiene API y portal locales y usa una sola cuenta de prueba.
+D-47 quedó probada en una cuenta de prueba con una aplicación real `angular-static`. La plataforma se aplicó por etapas debido a DNS intermitente; el estado local se reconcilió importando recursos ya existentes y se actualizó el stack `ReleEasyDeployRole`. El primer despliegue dejó recursos parciales y falló por un widget CloudWatch con varios ARN de alarmas sin fuente reconocida. El commit `522b2a6` separó una alarma por widget, pasó **22/22 pruebas** y **5/5 validaciones**, y el redespliegue reutilizó el estado parcial hasta `SUCCEEDED`. El enlace del portal abrió el dashboard real. Una prueba controlada `SetAlarmState` confirmó el recorrido `ALARM` → SNS/email → `OK`; valida el canal, no el umbral con tráfico. También se comprobaron los logs y la alarma de plataforma, el SNS y la ejecución hija que parsea `DEPLOY_RESULT_JSON`. RUM y X-Ray continúan parciales.
 
-## Estado (actualizado 2026-12-01)
+## Estado (actualizado 2026-12-07)
 
 | Pieza | Estado |
 |---|---|
 | 1. Estructura y dependencias | ✅ |
-| 2. Backend | ✅ **Completo; probado en modo real hasta D-46 y validado localmente para D-47** (**86 pruebas**). Incluye referencia nullable al dashboard, compatibilidad con registros DynamoDB históricos y enlace seguro regional a CloudWatch. Falta evidencia AWS de D-47 y el webhook con URL pública. |
-| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). D-47 añade el enlace condicional a CloudWatch y mantiene mocks coherentes. **69 pruebas** Vitest. |
-| 4. Terraform y pipelines | 🟡 Las plantillas previas se probaron en AWS hasta D-46. D-47 añade el módulo `dashboard`, logs y alarma de plataforma y un único `DEPLOY_RESULT_JSON` con parseo capturable; está validado localmente, pendiente de `plan/apply` y evidencia AWS. |
-| 5. Documentación | 🟡 `backend/docs/decisiones.md` (D-01 a D-47), `backend/deploy/README.md`, `ACTUALIZACION-TFM-CAP4.md` y documentación previa. La memoria `TFM.docx` no se modificó en D-47. |
+| 2. Backend | ✅ **Completo y probado en modo real hasta D-47** (**86 pruebas**). Incluye referencia nullable al dashboard, compatibilidad con registros DynamoDB históricos y enlace seguro regional a CloudWatch. Sigue pendiente el webhook con URL pública. |
+| 3. Portal | ✅ **Conectado a la API** (`mockApi: false`; el modo demo sigue disponible). El enlace condicional abrió el dashboard real de CloudWatch. **69 pruebas** Vitest. |
+| 4. Terraform y pipelines | ✅ D-47 aplicada en AWS: módulo `dashboard`, logs y alarma de plataforma, SNS y transporte de `DEPLOY_RESULT_JSON` mediante ejecución principal e hija. El fix `522b2a6` pasó **22/22 pruebas** y **5/5 validaciones**; el redespliegue real terminó en `SUCCEEDED`. RUM y X-Ray siguen parciales. |
+| 5. Documentación | 🟡 Contexto Markdown actualizado con la evidencia real de D-47. La memoria `TFM.docx` no se modifica en esta actualización. |
+
+## Sesión del 2026-12-07 (validación real de D-47; fix `522b2a6`)
+
+- **Plataforma:** el `apply` avanzó por etapas debido a DNS intermitente. Se reconcilió el estado local importando recursos que ya existían en AWS y se actualizó el stack `ReleEasyDeployRole` de la cuenta de prueba.
+- **Aplicación:** una aplicación real `angular-static` creó recursos parciales y falló al crear el dashboard. CloudWatch no reconocía la fuente de un widget de métricas que agrupaba varios ARN de alarmas.
+- **Corrección:** `522b2a6` separó una alarma por widget. Pasaron **22/22 pruebas** y **5/5 validaciones** de Terraform.
+- **Redespliegue:** el botón del portal reutilizó los recursos y el estado parcial; el release terminó en `SUCCEEDED`. El enlace de monitorización abrió el dashboard real con widgets compactos, peticiones y errores de CloudFront y alarmas.
+- **Notificaciones:** `SetAlarmState` llevó una alarma de `ALARM` a SNS/email y después a `OK`. Esta prueba confirma el canal; no demuestra que el umbral se active con tráfico real.
+- **Plataforma observada:** logs CodeBuild con retención de 30 días, logs de Step Functions en nivel `ERROR` con `include_execution_data=false`, alarma `ExecutionsFailed` y SNS de plataforma. Se observaron la ejecución principal y la hija de la misma máquina que parsea `DEPLOY_RESULT_JSON`.
+- **Alcance prudente:** RUM y X-Ray siguen parciales. No se consideran probados los logs de RDS.
 
 ## Sesión del 2026-11-30 (commit `f42ed96`, ya en `develop` y `main`)
 
@@ -60,8 +70,8 @@ D-47 está implementada y validada localmente: dashboards por aplicación, alarm
 
 ## Sesión del 2026-12-01 (segunda prueba real; ver D-45 y D-46)
 
-- **AWS real en este Mac:** perfil `releasy` creado con `aws login`. Ojo: se entró como **root**; conviene repetirlo con el usuario IAM (root no puede hacer `sts:AssumeRole`). `backend/.env` está en **modo real** (cuenta `053214907144`, `us-east-1`, `AWS_PROFILE=releasy`, ARN de la máquina de estados y URL de la plantilla). Arrancar la API sin `mock-fast`. Las credenciales caducan pronto: para operaciones largas, `eval "$(aws configure export-credentials --profile releasy --format env)"` justo antes.
-- **La cuenta `053214907144` es del usuario** (Fabián); está en el **plan gratuito de AWS**. El compañero desplegó ahí la plataforma y el stack `releasy-connection`.
+- **AWS real en este Mac:** perfil `releasy` creado con `aws login`. Ojo: se entró como **root**; conviene repetirlo con el usuario IAM (root no puede hacer `sts:AssumeRole`). `backend/.env` está en **modo real** (cuenta `0532…7144`, `us-east-1`, `AWS_PROFILE=releasy`, ARN de la máquina de estados y URL de la plantilla). Arrancar la API sin `mock-fast`. Las credenciales caducan pronto: para operaciones largas, `eval "$(aws configure export-credentials --profile releasy --format env)"` justo antes.
+- **La cuenta `0532…7144` es del usuario** (Fabián); está en el **plan gratuito de AWS**. El compañero desplegó ahí la plataforma y el stack `releasy-connection`.
 - **Plataforma:** su estado local se copió del PC del compañero a `backend/deploy/platform/` (`terraform.tfstate`, `.backup` y `terraform.tfvars`, todos ignorados), con `backend_override.tf` (estado local). Se aplicó desde este Mac con Terraform 1.16.6 (el compañero usaba 1.11.2): a partir de ahora, aplicar la plataforma desde aquí.
 - **Portal en modo real:** se entra con el usuario del cliente «pragka» del compañero (tenant `t-82052b2fe9`, AWS y GitHub conectados; pedirle la contraseña). También existe el cliente «MarmoTesting» de Fabián, sin conectar. Administrador: `admin` y la contraseña de `backend/.env`.
 - **Repos de prueba privados** (cuenta `Marmolito`, copia local en `../releasy-demos/`): `releasy-demo-angular`, `releasy-demo-api`, `releasy-demo-fullstack` y `releasy-demo-api-db` (con `/api/db`).
@@ -209,8 +219,7 @@ Este equipo es Windows, no macOS; el arranque difiere del bloque anterior.
   - `mock-fast` crea `demo@ferreteria-lopez.es` / `demo1234`.
   - El `.env` necesita `RELEASY_JWT_SECRET`; ver `.env.example`.
 - **Pendiente:**
-  - webhook de la app con URL pública;
-  - prueba controlada D-47 en AWS real después de aprobar y publicar los cambios.
+  - webhook de la app con URL pública.
 
 ## Fase 4, Terraform y pipelines: `backend/deploy/` (hecha; ver D-28 a D-40 y `backend/deploy/README.md`)
 
