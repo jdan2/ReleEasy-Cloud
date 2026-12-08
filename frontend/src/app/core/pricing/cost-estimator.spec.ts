@@ -74,10 +74,17 @@ describe('estimateMonthlyCost', () => {
     expect(gateway.lines.find((l) => l.service === 'API Gateway')!.monthlyUsd).toBeCloseTo(AWS_PRICES.apiGateway.perMillionHttpApiRequests, 2);
   });
 
-  it('X-Ray escala con el uso y la monitorización detallada con las instancias', () => {
-    const e = estimate(spring, { xray_tracing: true, detailed_monitoring: true, min_instances: 2, max_instances: 2 }, { apiRequestsPerMonth: 2_000_000 });
+  it('las integraciones parciales cuestan cero y la monitorización detallada depende de las instancias', () => {
+    const e = estimate(
+      spring,
+      { xray_tracing: true, detailed_monitoring: true, min_instances: 2, max_instances: 2 },
+      { apiRequestsPerMonth: 2_000_000 },
+    );
 
-    expect(e.lines.find((l) => l.service === 'AWS X-Ray')!.monthlyUsd).toBeCloseTo(0.1 * AWS_PRICES.xray.perMillionTracesRecorded, 2);
+    expect(e.lines.find((l) => l.service === 'AWS X-Ray')).toMatchObject({
+      monthlyUsd: 0,
+      detail: expect.stringContaining('sin instrumentación'),
+    });
     expect(e.lines.find((l) => l.service === 'Monitorización detallada')!.monthlyUsd).toBeCloseTo(2 * 7 * AWS_PRICES.cloudWatch.perCustomMetric, 2);
   });
 
@@ -130,5 +137,29 @@ describe('estimateMonthlyCost', () => {
     expect(services(e)).not.toContain('NAT Gateway');
     expect(services(e)).not.toContain('EC2 Auto Scaling');
     expect(e.awsMaxMonthlyUsd).toBe(e.awsMonthlyUsd);
+  });
+
+  it('cuenta 2 alarmas front, 3 backend y 3 RDS sin duplicar la base de datos', () => {
+    const front = estimate(angular, { front_alarms: true });
+    const back = estimate(spring, { backend_alarms: true, database: false });
+    const backWithDb = estimate(spring, { backend_alarms: true, database: true });
+
+    expect(front.lines.find((line) => line.detail === '2 alarmas del front')?.monthlyUsd).toBeCloseTo(2 * AWS_PRICES.cloudWatch.perAlarm, 2);
+    expect(back.lines.find((line) => line.detail === '3 alarmas del backend')?.monthlyUsd).toBeCloseTo(3 * AWS_PRICES.cloudWatch.perAlarm, 2);
+    expect(backWithDb.lines.filter((line) => line.detail === '3 alarmas de la base de datos')).toHaveLength(1);
+    expect(
+      backWithDb.lines
+        .filter((line) => line.service === 'CloudWatch Alarms')
+        .reduce((total, line) => total + line.monthlyUsd, 0),
+    ).toBeCloseTo(6 * AWS_PRICES.cloudWatch.perAlarm, 2);
+  });
+
+  it('no cobra telemetría sin instrumentar ni inventa un coste del dashboard', () => {
+    const e = estimate(fullstack, { front_rum: true, xray_tracing: true });
+
+    expect(e.lines.find((line) => line.service === 'CloudWatch RUM')?.monthlyUsd).toBe(0);
+    expect(e.lines.find((line) => line.service === 'AWS X-Ray')?.monthlyUsd).toBe(0);
+    expect(services(e).some((service) => service.toLowerCase().includes('dashboard'))).toBe(false);
+    expect(e.assumptions.some((assumption) => assumption.includes('dashboard de CloudWatch no se incluye'))).toBe(true);
   });
 });

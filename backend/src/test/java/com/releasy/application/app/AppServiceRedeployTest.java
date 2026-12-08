@@ -10,6 +10,7 @@ import com.releasy.application.shared.InvalidRequestException;
 import com.releasy.application.template.TemplateCatalog;
 import com.releasy.application.tenant.TenantService;
 import com.releasy.domain.app.App;
+import com.releasy.domain.app.DashboardRef;
 import com.releasy.domain.release.Release;
 import com.releasy.domain.release.ReleaseStatus;
 import com.releasy.domain.tenant.GithubConnection;
@@ -53,7 +54,7 @@ class AppServiceRedeployTest {
 
         saveTenant(true, true);
         apps.save(new App("a-1", "t-1", "tienda", "springboot-api", "acme/tienda", "master",
-                Map.of("instance_type", "t3.small"), Map.of(), "https://tienda-acme.apps.releasy.local",
+                Map.of("instance_type", "t3.small"), Map.of(), "https://tienda-acme.apps.releasy.local", null,
                 clock.instant(), clock.instant()));
         github.head = Optional.of(new GithubGateway.Commit(SHA, "Arregla el carrito\n\nDetalle"));
     }
@@ -106,7 +107,8 @@ class AppServiceRedeployTest {
     void unCommitDesplegadoConExitoNoSeFuerza() {
         Release first = service.redeploy("a-1");
         releaseService.markRunning("a-1", first.id());
-        releaseService.markSucceeded("a-1", first.id(), "https://tienda.example.com");
+        releaseService.markSucceeded("a-1", first.id(), "https://tienda.example.com",
+                new DashboardRef("releasy-t-1-tienda-aabbccddeeff", "eu-west-1", "123456789012"));
 
         assertThatThrownBy(() -> service.redeploy("a-1")).isInstanceOf(ConflictException.class);
         assertThat(releases.findByAppId("a-1")).hasSize(1);

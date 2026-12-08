@@ -83,6 +83,6 @@ public class MockAwsConfig {
                                                   ReleasyProperties properties) {
         ReleasyProperties.Mock mock = properties.aws().mock();
         return new MockDeploymentOrchestrator(scheduler, releaseService, clock, mock.releaseStartDelay(),
-                mock.releaseDuration());
+                mock.releaseDuration(), properties.aws().region());
     }
 }

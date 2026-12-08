@@ -186,6 +186,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.options.instance_type").value("t3.small"))
                 .andExpect(jsonPath("$.usage.apiRequestsPerMonth").value(1000000.0))
                 .andExpect(jsonPath("$.url").value("https://pedidos-ferreteria-lopez.apps.releasy.local"))
+                .andExpect(jsonPath("$.monitoring").value(org.hamcrest.Matchers.nullValue()))
                 .andReturn().getResponse().getContentAsString());
         String appId = app.get("id").asText();
 
@@ -215,7 +216,12 @@ class ApiIntegrationTest {
         mvc.perform(authed(get("/api/apps/" + appId), register("Curiosa SL"))).andExpect(status().isNotFound());
         mvc.perform(authed(get("/api/apps/" + appId), login("admin", "test-password")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.url").value(second.get("url").asText()));
+                .andExpect(jsonPath("$.url").value(second.get("url").asText()))
+                .andExpect(jsonPath("$.monitoring.dashboardName").value(org.hamcrest.Matchers.startsWith("releasy-")))
+                .andExpect(jsonPath("$.monitoring.region").value("us-east-1"))
+                .andExpect(jsonPath("$.monitoring.accountId").value("123456789012"))
+                .andExpect(jsonPath("$.monitoring.consoleUrl")
+                        .value(org.hamcrest.Matchers.startsWith("https://us-east-1.console.aws.amazon.com/cloudwatch/")));
     }
 
     /** Espera a que haya {@code count} releases y el más reciente haya terminado. */

@@ -47,7 +47,7 @@ class PushEventFilterTest {
     @Test
     void soloApuntaALaAppSiLaRamaCoincideExactamente() {
         App app = new App("a-1", "t-1", "tienda", "springboot-api", "acme/tienda", "master", Map.of(), Map.of(), "https://x",
-                Instant.EPOCH, Instant.EPOCH);
+                null, Instant.EPOCH, Instant.EPOCH);
 
         assertThat(filter.targets(app, "master")).isTrue();
         assertThat(filter.targets(app, "main")).isFalse();

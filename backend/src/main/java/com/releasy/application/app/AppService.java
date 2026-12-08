@@ -104,7 +104,8 @@ public class AppService {
         Instant now = clock.instant();
         App app = apps.save(new App(Ids.newAppId(), tenantId, name, request.templateId(),
                 repositoryName, branch, options,
-                catalog.knownUsage(template, request.usage()), urlPolicy.provisionalUrl(name, tenant.slug()), now, now));
+                catalog.knownUsage(template, request.usage()), urlPolicy.provisionalUrl(name, tenant.slug()), null,
+                now, now));
         if (withRepository) {
             deployLatestCommit(app, tenant, installationId);
         } else {

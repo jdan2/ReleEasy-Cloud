@@ -229,6 +229,12 @@ Resources:
                   - "cloudwatch:TagResource"
                   - "cloudwatch:UntagResource"
                 Resource: !Sub "arn:aws:cloudwatch:*:${AWS::AccountId}:alarm:releasy-*"
+              - Sid: Dashboards
+                Effect: Allow
+                Action:
+                  - "cloudwatch:PutDashboard"
+                  - "cloudwatch:DeleteDashboards"
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/releasy-*"
               - Sid: Sns
                 Effect: Allow
                 Action:

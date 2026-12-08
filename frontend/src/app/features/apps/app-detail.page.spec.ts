@@ -35,8 +35,12 @@ describe('AppDetailPage', () => {
     vi.useRealTimers();
   });
 
-  function respond(releases: Release[], url = 'https://d111.cloudfront.net'): void {
-    backend.expectOne(appUrl).flush(anApp({ url }));
+  function respond(
+    releases: Release[],
+    url = 'https://d111.cloudfront.net',
+    monitoring: ReturnType<typeof anApp>['monitoring'] = null,
+  ): void {
+    backend.expectOne(appUrl).flush(anApp({ url, monitoring }));
     backend.expectOne(`${appUrl}/releases`).flush(releases);
     fixture.detectChanges();
   }
@@ -111,6 +115,30 @@ describe('AppDetailPage', () => {
     expect(text()).toContain('ya tiene un release en curso');
     expect(redeployButton().disabled).toBe(false);
     backend.expectNone(appUrl);
+  });
+
+  it('muestra un enlace seguro al dashboard cuando la referencia está completa', () => {
+    const consoleUrl = 'https://eu-west-1.console.aws.amazon.com/cloudwatch/home?region=eu-west-1#dashboards:name=releasy-api';
+    respond([aRelease('SUCCEEDED')], 'https://d111.cloudfront.net', {
+      dashboardName: 'releasy-api',
+      region: 'eu-west-1',
+      accountId: '123456789012',
+      consoleUrl,
+    });
+
+    const link = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('a'))
+      .find((anchor) => anchor.textContent?.includes('Abrir monitorización en AWS'));
+    expect(link?.getAttribute('href')).toBe(consoleUrl);
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noopener');
+    expect(text()).toContain('Inicia sesión en la cuenta AWS 123456789012');
+  });
+
+  it('oculta el enlace de monitorización para aplicaciones antiguas', () => {
+    respond([aRelease('SUCCEEDED')]);
+
+    expect(text()).not.toContain('Abrir monitorización en AWS');
+    expect(text()).toContain('Coste mensual estimado');
   });
 
   it('indica que la URL es provisional hasta el primer despliegue correcto', () => {

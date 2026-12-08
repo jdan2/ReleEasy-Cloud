@@ -51,6 +51,7 @@ interface MockRelease {
   runningAt: number;
   finishedAt: number;
   fails: boolean;
+  deploymentTarget: { accountId: string; region: string } | null;
 }
 
 interface MockState {
@@ -222,6 +223,7 @@ export class MockBackend {
       options: structuredClone(request.options),
       usage: structuredClone(request.usage ?? {}),
       url: `https://${request.name}-${slug(tenant.name)}.apps.releasy.local`,
+      monitoring: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -313,8 +315,16 @@ export class MockBackend {
 
   /** Simula un release: un commit de ejemplo o, si `infraOnly`, solo la infraestructura (sin commit). */
   private addPush(appId: string, start: number, infraOnly = false): void {
+    const app = this.state.apps.find((candidate) => candidate.id === appId);
+    if (!app) {
+      throw new MockApiError(404, `Aplicación no encontrada: ${appId}`);
+    }
+    const tenant = this.findTenant(app.tenantId);
+    const deploymentTarget = tenant.aws.status === 'CONNECTED' && tenant.aws.accountId
+      ? { accountId: tenant.aws.accountId, region: tenant.aws.region }
+      : null;
     const message = infraOnly ? INFRA_RELEASE_MESSAGE : DEMO_COMMITS[this.state.pushCounter++ % DEMO_COMMITS.length];
-    const release = newRelease(appId, start, message, RELEASE_QUEUE_MS, RELEASE_RUN_MS);
+    const release = newRelease(appId, start, message, RELEASE_QUEUE_MS, RELEASE_RUN_MS, deploymentTarget);
     if (infraOnly) {
       release.data.commitSha = null;
     }
@@ -371,11 +381,19 @@ export class MockBackend {
     return structuredClone({ ...tenant, appCount: this.state.apps.filter((a) => a.tenantId === tenant.id).length });
   }
 
-  /** Tras el primer release correcto, la URL provisional se sustituye por la "de CloudFront". */
+  /** Tras el primer release correcto, conserva URL y destino AWS del despliegue exitoso. */
   private appView(app: App): App {
     const now = Date.now();
-    const deployed = this.state.releases.some((r) => r.data.appId === app.id && !r.fails && r.finishedAt <= now);
-    return structuredClone(deployed ? { ...app, url: fakeCloudFrontUrl(app.id) } : app);
+    const deployed = this.state.releases
+      .filter((release) => release.data.appId === app.id && !release.fails && release.finishedAt <= now)
+      .sort((a, b) => b.finishedAt - a.finishedAt)[0];
+    if (!deployed) {
+      return structuredClone({ ...app, monitoring: null });
+    }
+    const monitoring = deployed.deploymentTarget
+      ? monitoringFor(app, deployed.deploymentTarget)
+      : null;
+    return structuredClone({ ...app, url: fakeCloudFrontUrl(app.id), monitoring });
   }
 
   private save(): void {
@@ -417,7 +435,14 @@ function releaseView(r: MockRelease, now: number): Release {
   };
 }
 
-function newRelease(appId: string, start: number, message: string, queueMs: number, runMs: number): MockRelease {
+function newRelease(
+  appId: string,
+  start: number,
+  message: string,
+  queueMs: number,
+  runMs: number,
+  deploymentTarget: { accountId: string; region: string } | null,
+): MockRelease {
   return {
     data: {
       id: `r-${compactTimestamp(start)}-${randomHex(6)}`,
@@ -430,6 +455,7 @@ function newRelease(appId: string, start: number, message: string, queueMs: numb
     runningAt: start + queueMs,
     finishedAt: start + queueMs + runMs,
     fails: message.includes('[fail]'),
+    deploymentTarget,
   };
 }
 
@@ -519,7 +545,8 @@ function seedState(): MockState {
   state.apps.push(shop, web);
 
   const past = (appId: string, start: number, message: string): void => {
-    state.releases.push(newRelease(appId, start, message, 20_000, 6 * 60_000));
+    state.releases.push(newRelease(appId, start, message, 20_000, 6 * 60_000,
+      { accountId: '444455556666', region: ferreteria.aws.region }));
   };
   past(shop.id, now - 4 * day + 3600_000, 'Merge pull request #1 from equipo/primera-version');
   past(shop.id, now - 3 * day, 'Merge pull request #7 from equipo/stock [fail]');
@@ -547,6 +574,7 @@ function seedApp(
     options,
     usage,
     url: `https://${name}-ferreteria-lopez.apps.releasy.local`,
+    monitoring: null,
     createdAt: iso(createdAt),
     updatedAt: iso(createdAt),
   };
@@ -555,7 +583,16 @@ function seedApp(
 function loadState(): MockState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as MockState) : null;
+    if (!raw) {
+      return null;
+    }
+    const state = JSON.parse(raw) as MockState;
+    state.apps = (state.apps ?? []).map((app) => ({ ...app, monitoring: app.monitoring ?? null }));
+    state.releases = (state.releases ?? []).map((release) => ({
+      ...release,
+      deploymentTarget: release.deploymentTarget ?? null,
+    }));
+    return state;
   } catch {
     return null;
   }
@@ -604,6 +641,17 @@ function hash(text: string): number {
     h = (Math.imul(31, h) + ch.charCodeAt(0)) | 0;
   }
   return Math.abs(h);
+}
+
+function monitoringFor(app: App, target: { accountId: string; region: string }): NonNullable<App['monitoring']> {
+  const suffix = hash(`${app.tenantId}/${app.name}`).toString(16).padStart(12, '0').slice(0, 12);
+  const dashboardName = `releasy-${app.tenantId}-${app.name}-${suffix}`;
+  return {
+    dashboardName,
+    region: target.region,
+    accountId: target.accountId,
+    consoleUrl: `https://${target.region}.console.aws.amazon.com/cloudwatch/home?region=${target.region}#dashboards:name=${encodeURIComponent(dashboardName)}`,
+  };
 }
 
 function fakeCloudFrontUrl(appId: string): string {

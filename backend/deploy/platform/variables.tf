@@ -37,6 +37,35 @@ variable "releasy_repo_branch" {
   default     = "develop"
 }
 
+variable "platform_log_retention_days" {
+  description = "Dias de retencion de los logs de CodeBuild y Step Functions."
+  type        = number
+  default     = 30
+
+  validation {
+    condition = contains([
+      1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731,
+      1096, 1827, 2192, 2557, 2922, 3288, 3653
+    ], var.platform_log_retention_days)
+    error_message = "platform_log_retention_days debe ser un valor de retencion admitido por CloudWatch Logs."
+  }
+}
+
+variable "platform_alert_email" {
+  description = "Email opcional para los fallos del pipeline; vacio desactiva SNS de plataforma."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.platform_alert_email == "" || (
+      var.platform_alert_email == trimspace(var.platform_alert_email) &&
+      length(var.platform_alert_email) <= 254 &&
+      can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", var.platform_alert_email))
+    )
+    error_message = "platform_alert_email debe estar vacio o ser un email valido, sin espacios exteriores y de maximo 254 caracteres."
+  }
+}
+
 variable "tags" {
   description = "Etiquetas comunes."
   type        = map(string)
