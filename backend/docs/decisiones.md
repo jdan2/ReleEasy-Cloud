@@ -117,7 +117,7 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
   - desaparecen `CreateAccount`, el polling de la creación de cuentas y el estado `CREATING`; el cliente tiene un estado de conexión `NOT_CONNECTED` o `CONNECTED`;
   - el pipeline asume `ReleEasyDeployRole` (con External ID) en lugar de `OrganizationAccountAccessRole`;
   - AWS factura directamente al cliente, y la plataforma cobra su propia cuota (D-20);
-  - **el backend y el Terraform de la fase 2 deben adaptarse** (pendiente; ver CLAUDE.md).
+  - **el backend y el Terraform de la fase 2 deben adaptarse** (pendiente en ese momento).
 
 ## D-19 · Base de datos fuera del alcance por ahora
 
@@ -428,7 +428,7 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
 ## D-40 · Revisión de la Fase 4 y registro en el capítulo 4 del TFM
 
 - **Fecha:** 2026-11-10.
-- **Contexto:** tras descargar el trabajo de la rama `develop` (D-27 a D-39), se revisaron el código de la Fase 4 y los `.env` de la prueba real, y se reescribió el capítulo 4 de `TFM.docx` con lo implementado.
+- **Contexto:** tras descargar el trabajo de la rama `develop` (D-27 a D-39), se revisaron el código de la Fase 4 y los `.env` de la prueba real, y se reescribió el capítulo 4 de la memoria del TFM con lo implementado.
 - **Limitaciones nuevas** (se suman a las de D-39; en el TFM están numeradas como L-01 a L-13, Tabla 17):
   1. **`angular-springboot`, CloudFront hacia el ALB:** el origen `/api/*` del módulo `frontend` usa `origin_protocol_policy = "https-only"`, pero el ALB del módulo `backend` solo tiene un listener HTTP en el puerto 80. Las peticiones a `/api/*` no llegarían al backend. Solución: `http-only` hacia el ALB con una cabecera secreta que el ALB compruebe, o un listener HTTPS con certificado de ACM.
   2. **En modo real no se pasa por `RUNNING` ni se actualiza la URL de la app.** El pipeline escribe directamente `SUCCEEDED`/`FAILED` en `releasy-releases`; en modo mock ambas cosas las hace `ReleaseService` (`markRunning` y `markSucceeded`, que copia la URL a la app). `APPS_TABLE` se pasa al deploy, pero no se usa. El portal sigue mostrando la URL provisional `*.apps.releasy.local`.
@@ -575,3 +575,16 @@ Registro de decisiones tomadas cuando el enunciado era ambiguo o contradictorio.
 - **Integración:** CodeBuild exporta un único `DEPLOY_RESULT_JSON` con URL, nombre y región del dashboard. Step Functions exige esa única variable y delega el parseo en una ejecución hija de la misma máquina, de modo que JSON malformado o campos ausentes siguen `DeployFailed`/`MarkFailed`; después guarda URL, dashboard y cuenta de forma atómica. DynamoDB no requiere migración: los registros antiguos o parciales devuelven monitorización nula. La API genera un enlace regional seguro y el portal lo muestra en otra pestaña solo con una referencia completa.
 - **Alcance:** Prometheus y Grafana se descartan para el MVP. RUM no instrumenta el frontend y X-Ray no instrumenta Spring Boot. ReleEasy no embebe CloudWatch ni consulta sus métricas. El rollout elegido para el TFM mantiene API y portal locales y actualiza únicamente una cuenta de prueba; una migración coordinada de todos los roles queda fuera de alcance.
 - **Verificación real (2026-12-07):** `platform/` se aplicó por etapas debido a fallos intermitentes de DNS; el estado local se reconcilió importando recursos que AWS ya había creado y se actualizó el stack de `ReleEasyDeployRole`. En una aplicación real `angular-static`, el primer despliegue creó recursos parciales y falló porque un widget de métricas referenciaba varios ARN de alarmas sin una fuente reconocida. El commit `522b2a6` separó una alarma por widget y pasó **22/22 pruebas** y **5/5 validaciones** de Terraform. El redespliegue reutilizó los recursos y el estado parcial, terminó en `SUCCEEDED` y permitió abrir desde el portal el dashboard real, con widgets compactos, peticiones y errores de CloudFront y alarmas. La prueba controlada `SetAlarmState` (`ALARM` → SNS/email → `OK`) confirmó el canal de notificación, no el umbral con tráfico real. También quedaron comprobados los logs de CodeBuild con retención de 30 días, los logs `ERROR` de Step Functions sin datos de ejecución, la alarma `ExecutionsFailed`, el SNS de plataforma y las ejecuciones principal e hija de la misma máquina para parsear `DEPLOY_RESULT_JSON`. RUM y X-Ray siguen parciales; no se probaron logs de RDS.
+
+## D-48 · Administrador de solo lectura, catálogo coherente con las plantillas y región fija en las pruebas
+
+- **Contexto (2026-12-08):** al revisar la memoria frente al código antes de la campaña final de evidencias aparecieron tres incoherencias:
+  - el administrador podía lanzar `POST /api/apps/{id}/releases` sobre la app de cualquier cliente, aunque el TFM lo describe como de solo lectura;
+  - el formulario de `angular-springboot` ofrecía exponer la API por API Gateway, pero esa plantilla siempre sirve `/api/*` por CloudFront hacia el ALB y la opción no llegaba a ninguna variable;
+  - la prueba de integración de la API fallaba en este Mac si no estaba definida `AWS_REGION`.
+- **Decisión:**
+  - `SecurityConfig` exige el rol `CLIENT` para `POST /api/apps/*/releases` (el propietario sigue comprobándose en el servicio). El portal oculta el botón «Redesplegar» al administrador. La prueba de integración comprueba el 403.
+  - Se quita el grupo de exposición de la API del catálogo de `angular-springboot` y se exporta de nuevo `templates.json`. `springboot-api` lo conserva.
+  - `application-test.yml` fija `releasy.aws.region: us-east-1`, de modo que las pruebas no dependen del entorno.
+- **Resultado:** 86 pruebas de la API y 70 del portal en verde; `terraform test` 22/22 en plantillas y 7/7 en `platform/`.
+- **TFM:** 4.3.3 se reescribió con la matriz de trazabilidad (25 requisitos), la especificación de los casos CP-01 a CP-27 (nuevos CP-26 monitorización y CP-27 cifrado), las campañas de validación y el grado de cumplimiento. Se añadieron el capítulo 5 (conclusiones y trabajo futuro) y el Anexo B, con 36 huecos de captura (Figuras 4 a 39). La guía para tomarlas está fuera del repo, en `../evidencias-tfm/LEEME.md`.
