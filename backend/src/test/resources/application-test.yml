@@ -10,6 +10,8 @@ releasy:
   aws:
     mode: mock
     platform-account-id: "111122223333"
+    # Fija la región: sin esto dependería de AWS_REGION en el entorno de quien ejecuta las pruebas
+    region: us-east-1
     role-template-url: https://plantillas.example.com/cloudformation/releasy-deploy-role.yaml
     mock:
       release-start-delay: 0s

@@ -116,15 +116,18 @@
             </button>
           }
           <button type="button" class="btn-secondary" (click)="refresh()">Actualizar</button>
-          <button
-            type="button"
-            class="btn-primary"
-            [disabled]="redeploying()"
-            [attr.aria-busy]="redeploying()"
-            (click)="redeploy()"
-          >
-            {{ redeploying() ? 'Redesplegando…' : 'Redesplegar' }}
-          </button>
+          <!-- El administrador es de solo lectura (D-48): no redespliega apps de los clientes -->
+          @if (!isAdmin) {
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="redeploying()"
+              [attr.aria-busy]="redeploying()"
+              (click)="redeploy()"
+            >
+              {{ redeploying() ? 'Redesplegando…' : 'Redesplegar' }}
+            </button>
+          }
         </div>
       </div>
 

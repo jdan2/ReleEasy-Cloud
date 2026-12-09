@@ -598,43 +598,6 @@
         ]
       },
       {
-        "id": "back-exposure",
-        "title": "Exposición de la API",
-        "description": "Cómo llegan las peticiones a tu backend.",
-        "fields": [
-          {
-            "type": "select",
-            "key": "api_exposure",
-            "label": "Punto de entrada",
-            "help": "Con el balanceador, CloudFront le da HTTPS y es el único que puede llamarlo. API Gateway se coloca delante del balanceador (que pasa a ser interno) y añade límite de peticiones y métricas por ruta.",
-            "default": "alb",
-            "choices": [
-              {
-                "value": "alb",
-                "label": "Balanceador de carga (ALB) con HTTPS de CloudFront"
-              },
-              {
-                "value": "api_gateway",
-                "label": "API Gateway (HTTP API)"
-              }
-            ]
-          },
-          {
-            "type": "number",
-            "key": "api_throttle_rps",
-            "label": "Límite de peticiones por segundo",
-            "unit": "req/s",
-            "default": 100,
-            "min": 1,
-            "max": 10000,
-            "visibleWhen": {
-              "key": "api_exposure",
-              "equals": "api_gateway"
-            }
-          }
-        ]
-      },
-      {
         "id": "back-capacity",
         "title": "Capacidad",
         "description": "Tipo y número de servidores (instancias EC2) que ejecutan tu backend.",
