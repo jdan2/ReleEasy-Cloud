@@ -427,7 +427,7 @@ export const TEMPLATES: readonly Template[] = [
       FRONT_OBSERVABILITY,
       FRONT_SECURITY,
       FRONT_DOMAIN,
-      BACK_EXPOSURE,
+      // Sin BACK_EXPOSURE (D-48): aquí CloudFront es el único punto de entrada y Terraform fija el ALB.
       BACK_CAPACITY,
       DATABASE,
       BACK_OBSERVABILITY,

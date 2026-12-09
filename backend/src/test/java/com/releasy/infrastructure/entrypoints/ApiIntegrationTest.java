@@ -222,6 +222,10 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.monitoring.accountId").value("123456789012"))
                 .andExpect(jsonPath("$.monitoring.consoleUrl")
                         .value(org.hamcrest.Matchers.startsWith("https://us-east-1.console.aws.amazon.com/cloudwatch/")));
+
+        // 8. El administrador es de solo lectura: no puede redesplegar (D-48)
+        mvc.perform(authed(post("/api/apps/" + appId + "/releases"), login("admin", "test-password")))
+                .andExpect(status().isForbidden());
     }
 
     /** Espera a que haya {@code count} releases y el más reciente haya terminado. */

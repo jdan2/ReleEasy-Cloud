@@ -2,7 +2,7 @@
  * Tipos del contrato entre el portal y la API de la plataforma. Las fechas son texto ISO-8601.
  *
  * Este contrato lo define el portal y de momento solo lo implementa el modo demo (`core/mock`). El
- * backend tendrá que adaptarse a él (ver CLAUDE.md, decisión D-18).
+ * backend tendrá que adaptarse a él (ver backend/docs/decisiones.md, decisión D-18).
  */
 
 // ---------- Usuarios y sesión ----------

@@ -65,6 +65,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/me/**").hasRole(Role.CLIENT.name())
                         .requestMatchers("/api/tenants/**").hasRole(Role.ADMIN.name())
+                        // El administrador es de solo lectura (D-48): redesplegar es cosa del cliente.
+                        .requestMatchers(HttpMethod.POST, "/api/apps/*/releases").hasRole(Role.CLIENT.name())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(roleFromClaim()))
